@@ -187,9 +187,13 @@ async def test_bug2_miniapp_renewal_panel_sync_and_payment_record(db_session: As
         telegram_id=user.telegram_id,
     )
 
-    with patch("app.integrations.xui.adapter.ThreeXUIPanelAdapter.update_client", new_callable=AsyncMock) as mock_update:
+    bot_token = "123456:TEST-QA1-TOKEN"
+    init_data = generate_test_init_data({"id": user.telegram_id, "first_name": user.first_name}, bot_token)
+
+    with patch("app.api.routes.webapp._get_active_bot_token", new_callable=AsyncMock, return_value=bot_token), \
+         patch("app.integrations.xui.adapter.ThreeXUIPanelAdapter.update_client", new_callable=AsyncMock) as mock_update:
         mock_update.return_value = True
-        res = await webapp_renew_subscription(req=req, authorization=None, x_telegram_init_data=None, db=db_session)
+        res = await webapp_renew_subscription(req=req, authorization=f"tma {init_data}", x_telegram_init_data=None, db=db_session)
         assert res["success"] is True
 
         # Check Payment record created
@@ -286,7 +290,10 @@ async def test_bug5_expired_subscriptions_visibility(db_session: AsyncSession, s
     await db_session.commit()
 
     from app.api.routes.webapp import get_webapp_user_data
-    data = await get_webapp_user_data(tg_id=user.telegram_id, db=db_session)
+    bot_token = "123456:TEST-QA1-TOKEN"
+    init_data = generate_test_init_data({"id": user.telegram_id, "first_name": user.first_name}, bot_token)
+    with patch("app.api.routes.webapp._get_active_bot_token", new_callable=AsyncMock, return_value=bot_token):
+        data = await get_webapp_user_data(authorization=f"tma {init_data}", tg_id=user.telegram_id, db=db_session)
     assert len(data["subscriptions"]) == 1
     assert data["subscriptions"][0]["status"] == SubscriptionStatus.EXPIRED
 
@@ -315,7 +322,10 @@ async def test_bug6_miniapp_connection_link_unification(db_session: AsyncSession
     await db_session.commit()
 
     from app.api.routes.webapp import get_webapp_user_data
-    data = await get_webapp_user_data(tg_id=user.telegram_id, db=db_session)
+    bot_token = "123456:TEST-QA1-TOKEN"
+    init_data = generate_test_init_data({"id": user.telegram_id, "first_name": user.first_name}, bot_token)
+    with patch("app.api.routes.webapp._get_active_bot_token", new_callable=AsyncMock, return_value=bot_token):
+        data = await get_webapp_user_data(authorization=f"tma {init_data}", tg_id=user.telegram_id, db=db_session)
     sub_data = data["subscriptions"][0]
     assert "subscription_url" in sub_data
     assert "direct_link" in sub_data
@@ -334,7 +344,11 @@ async def test_bug7_miniapp_first_time_purchase(db_session: AsyncSession, setup_
     from app.api.routes.webapp import webapp_purchase_subscription, PurchaseWebRequest
     req = PurchaseWebRequest(product_id=str(env["prod"].id), telegram_id=user.telegram_id)
 
-    with patch("app.modules.subscriptions.service.SubscriptionService.provision_subscription_for_order") as mock_prov:
+    bot_token = "123456:TEST-QA1-TOKEN"
+    init_data = generate_test_init_data({"id": user.telegram_id, "first_name": user.first_name}, bot_token)
+
+    with patch("app.api.routes.webapp._get_active_bot_token", new_callable=AsyncMock, return_value=bot_token), \
+         patch("app.modules.subscriptions.service.SubscriptionService.provision_subscription_for_order") as mock_prov:
         mock_sub = Subscription(
             id=uuid.uuid4(),
             user_id=user.id,
@@ -350,7 +364,7 @@ async def test_bug7_miniapp_first_time_purchase(db_session: AsyncSession, setup_
             status=SubscriptionStatus.ACTIVE,
         )
         mock_prov.return_value = mock_sub
-        res = await webapp_purchase_subscription(req=req, authorization=None, x_telegram_init_data=None, db=db_session)
+        res = await webapp_purchase_subscription(req=req, authorization=f"tma {init_data}", x_telegram_init_data=None, db=db_session)
         assert res["success"] is True
         assert "سفارش شما" in res["message"]
 

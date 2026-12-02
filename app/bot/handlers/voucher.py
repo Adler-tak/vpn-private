@@ -1,5 +1,7 @@
 """Telegram Bot Voucher & Scratch Card Redemption Handlers."""
+import html
 import logging
+import urllib.parse
 import uuid
 from typing import Optional
 from aiogram import Router, F, Bot
@@ -85,12 +87,13 @@ async def process_voucher_redemption(
 
             effective_bot = bot or target_message.bot
             if effective_bot:
-                full_name = f"{user.first_name or ''} {user.last_name or ''}".strip() or "کاربر تلگرام"
-                uname = f"@{user.username}" if user.username else "ندارد"
+                raw_full_name = f"{user.first_name or ''} {user.last_name or ''}".strip() or "کاربر تلگرام"
+                full_name = html.escape(raw_full_name)
+                uname = f"@{html.escape(user.username)}" if user.username else "ندارد"
                 admin_alert = (
                     f"🎟 <b>ووچر کد در ربات مصرف شد!</b>\n\n"
-                    f"▫️ <b>کد ووچر:</b> <code>{v_code}</code>\n"
-                    f"▫️ <b>مشخصات کارت:</b> {card_desc}\n"
+                    f"▫️ <b>کد ووچر:</b> <code>{html.escape(str(v_code))}</code>\n"
+                    f"▫️ <b>مشخصات کارت:</b> {html.escape(str(card_desc))}\n"
                     f"▫️ <b>مصرف‌کننده:</b> {full_name} ({uname})\n"
                     f"▫️ <b>شناسه عددی (Chat ID):</b> <code>{user.telegram_id}</code>\n"
                     f"▫️ <b>زمان مصرف:</b> <code>{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}</code>"
@@ -136,7 +139,7 @@ async def process_voucher_redemption(
             await wait_msg.delete()
         except Exception:
             pass
-        await target_message.answer(f"❌ خطای سیستمی در پردازش ووچر: {exc}")
+        await target_message.answer(f"❌ خطای سیستمی در پردازش ووچر: <code>{html.escape(str(exc))}</code>", parse_mode="HTML")
 
 
 VOUCHER_PROMPT_TEXT = (
@@ -168,7 +171,6 @@ async def handle_voucher_redeem_start(callback: CallbackQuery, state: FSMContext
     "🎁 ثبت کارت ووچر (کارت هدیه)",
     "🎁 ثبت ووچر / کارت هدیه",
     "ثبت کارت ووچر",
-    "کارت هدیه",
     "ووچر",
 ]))
 async def handle_voucher_command(message: Message, state: FSMContext):
@@ -391,13 +393,15 @@ async def handle_buy_gift_product(
         return await callback.answer(res.get("message", "خطا در ساخت کارت هدیه"), show_alert=True)
 
     await callback.answer("🎉 کارت هدیه با موفقیت صادر شد!")
-    share_text = res.get("share_text")
-    deep_link = res.get("deep_link")
+    share_text = res.get("share_text") or ""
+    deep_link = res.get("deep_link") or ""
+    encoded_url = urllib.parse.quote(deep_link, safe="")
+    encoded_text = urllib.parse.quote(str(res.get("product_name") or "کارت هدیه VPN Private"), safe="")
 
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(
             text="🚀 ارسال به دوستان در تلگرام (Share)",
-            url=f"https://t.me/share/url?url={deep_link}&text={res.get('product_name')}",
+            url=f"https://t.me/share/url?url={encoded_url}&text={encoded_text}",
         )
     ]])
     await callback.message.answer(
@@ -405,5 +409,6 @@ async def handle_buy_gift_product(
         f"پیام زیر را برای دوست خود فوروارد کنید یا لینک را برایش بفرستید:\n\n"
         f"{share_text}",
         reply_markup=kb,
+        parse_mode="HTML",
     )
 

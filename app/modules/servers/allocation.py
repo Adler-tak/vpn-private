@@ -616,19 +616,30 @@ class ServerAllocationEngine:
             if "ALL" in raw_parts:
                 is_all = True
             else:
-                loc_clauses = []
+                # Prioritize exact Server.location_code == target matches before country-prefix fallbacks
+                exact_clauses = [Server.location_code == target for target in raw_parts]
+                exact_query = base_query.where(or_(*exact_clauses)).order_by(
+                    Server.priority.desc(), Server.current_clients.asc()
+                )
+                exact_results = (await self.session.execute(exact_query)).all()
+
+                prefix_clauses = []
                 for target in raw_parts:
                     base_c = target.split("-")[0]
-                    loc_clauses.extend([
-                        Server.location_code == target,
+                    prefix_clauses.extend([
                         Server.location_code.like(f"{target}-%"),
                         Server.location_code.like(f"{base_c}-%"),
                         Server.location_code == base_c,
                     ])
-                loc_query = base_query.where(or_(*loc_clauses)).order_by(
+                prefix_query = base_query.where(or_(*prefix_clauses)).order_by(
                     Server.priority.desc(), Server.current_clients.asc()
                 )
-                results = (await self.session.execute(loc_query)).all()
+                prefix_results = (await self.session.execute(prefix_query)).all()
+
+                seen_server_ids = {s.id for s, _ in exact_results}
+                results = list(exact_results) + [
+                    (s, p) for s, p in prefix_results if s.id not in seen_server_ids
+                ]
                 if not results and len(raw_parts) == 1:
                     msg = f"هیچ سرور فعالی با لوکیشن {location_code} و ظرفیت خالی یافت نشد."
                     logger.error(msg)

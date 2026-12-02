@@ -78,17 +78,8 @@ def generate_wireguard_keypair() -> Tuple[str, str]:
             base64.b64encode(pub_bytes).decode("ascii"),
         )
     except Exception as exc:
-        logger.warning(f"Cryptography X25519 generation failed ({exc}), using clamped 32-byte fallback.")
-        priv_raw = bytearray(secrets.token_bytes(32))
-        # Curve25519 clamping
-        priv_raw[0] &= 248
-        priv_raw[31] &= 127
-        priv_raw[31] |= 64
-        fake_pub = secrets.token_bytes(32)
-        return (
-            base64.b64encode(bytes(priv_raw)).decode("ascii"),
-            base64.b64encode(fake_pub).decode("ascii"),
-        )
+        logger.error(f"Cryptography X25519 keypair generation failed: {exc}")
+        raise RuntimeError(f"Failed to generate Curve25519 WireGuard keypair: {exc}") from exc
 
 
 def get_public_key_from_private(private_key_b64: str) -> str:
@@ -645,15 +636,16 @@ def parse_openvpn_conf(ovpn_text: str) -> OpenVPNProfile:
     if not effective_lines:
         raise ConfigParseError("OpenVPN config contains no active directives.")
 
-    # Security check: dangerous directives that execute commands or plugins
+    # Security check: dangerous directives that execute commands, load plugins, or alter runtime context
     DANGEROUS_OPENVPN_DIRECTIVES = {
         "up", "down", "client-connect", "client-disconnect",
         "route-up", "route-pre-down", "auth-user-pass-verify",
         "ipchange", "tls-verify", "plugin", "script-security",
-        "management",
+        "management", "learn-address", "tls-crypt-v2-verify",
+        "askpass", "setenv", "cd", "chroot",
     }
     for line in effective_lines:
-        first_token = line.split()[0].lower()
+        first_token = line.split()[0].lstrip("-").lower()
         if first_token in DANGEROUS_OPENVPN_DIRECTIVES:
             raise ConfigParseError(f"Security violation: Unsafe OpenVPN directive detected: '{first_token}'")
 

@@ -1,8 +1,10 @@
 """Admin API Routes for standalone Web Admin Panel."""
 import asyncio
+import hmac
 import json
 import os
 import shutil
+import urllib.parse
 import uuid
 import time
 import secrets
@@ -87,6 +89,57 @@ def get_telegram_bot() -> Bot:
     return Bot(token=settings.BOT_TOKEN)
 
 
+_SENSITIVE_SETTING_MARKERS = (
+    "PASSWORD",
+    "SECRET",
+    "TOKEN",
+    "PRIVATE_KEY",
+    "API_KEY",
+    "PASSPHRASE",
+    "HASH",
+)
+
+
+def _is_sensitive_setting_key(key: str) -> bool:
+    k = str(key or "").strip().upper()
+    if k in ("ADMIN_WEB_PASSWORD", "ADMIN_WEB_PASSWORD_HASH", "ADMIN_TOTP_SECRET"):
+        return True
+    return any(marker in k for marker in _SENSITIVE_SETTING_MARKERS)
+
+
+def _redact_proxy_url(proxy_url: str) -> str:
+    """Strip username/password userinfo from proxy URLs before logging."""
+    try:
+        parsed = urllib.parse.urlparse(proxy_url)
+        if parsed.username or parsed.password:
+            host = parsed.hostname or ""
+            port = f":{parsed.port}" if parsed.port else ""
+            return f"{parsed.scheme}://***@{host}{port}{parsed.path}"
+    except Exception:
+        pass
+    return proxy_url
+
+
+def _is_super_admin(admin: Optional[User]) -> bool:
+    if not admin:
+        return False
+    role_val = str(getattr(admin, "role", "") or "").lower()
+    tg_id = getattr(admin, "telegram_id", None)
+    return (
+        getattr(admin, "role", None) == UserRole.SUPER_ADMIN
+        or role_val == "super_admin"
+        or (tg_id is not None and tg_id in settings.ADMIN_TELEGRAM_IDS)
+    )
+
+
+def _require_super_admin(admin: Optional[User]) -> None:
+    if not _is_super_admin(admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="این عملیات فقط برای مدیر ارشد (Super Admin) مجاز است.",
+        )
+
+
 async def get_optional_admin(
     request: Request,
     auth_header: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
@@ -97,8 +150,6 @@ async def get_optional_admin(
         token = auth_header.credentials
     elif "admin_token" in request.cookies:
         token = request.cookies.get("admin_token")
-    elif "token" in request.query_params:
-        token = request.query_params.get("token")
     if not token:
         return None
     try:
@@ -388,11 +439,31 @@ def _is_trusted_proxy_ip(ip_str: str) -> bool:
 
 def _get_client_ip(request: Request) -> str:
     direct_peer = request.client.host if request.client else "127.0.0.1"
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded and _is_trusted_proxy_ip(direct_peer):
-        candidate = forwarded.split(",")[0].strip()
-        if candidate:
-            return candidate
+    if _is_trusted_proxy_ip(direct_peer):
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        if real_ip:
+            try:
+                ipaddress.ip_address(real_ip)
+                return real_ip
+            except ValueError:
+                pass
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+            # Prefer the rightmost non-private IP (appended by our trusted reverse proxy, not spoofable leftmost)
+            for candidate in reversed(parts):
+                try:
+                    ip_obj = ipaddress.ip_address(candidate)
+                    if not (ip_obj.is_private or ip_obj.is_loopback):
+                        return candidate
+                except ValueError:
+                    continue
+            for candidate in reversed(parts):
+                try:
+                    ipaddress.ip_address(candidate)
+                    return candidate
+                except ValueError:
+                    continue
     return direct_peer
 
 
@@ -431,6 +502,14 @@ async def record_audit(
 
 
 
+def _is_https_request(request: Request) -> bool:
+    """Detect whether the client connection is HTTPS (directly or behind reverse proxy)."""
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if proto:
+        return proto == "https"
+    return request.url.scheme.lower() == "https"
+
+
 # -------------------------------------------------------------
 # 1. Authentication (Hashed Bcrypt + Rate Limiting + Telegram 2FA)
 # -------------------------------------------------------------
@@ -462,21 +541,32 @@ async def admin_login(
 
     # Match primary admin against DB, dynamic settings, json store, or .env
     from app.core.config import _load_system_settings_json
-    import os
     json_settings = _load_system_settings_json()
 
-    valid_usernames = {
-        settings.ADMIN_WEB_USERNAME.lower(),
-        str(json_settings.get("ADMIN_WEB_USERNAME", "")).lower(),
-        str(os.environ.get("ADMIN_WEB_USERNAME", "")).lower(),
-    }
     from app.services.settings_service import SettingsService
     db_user = await SettingsService.get_value("ADMIN_WEB_USERNAME")
     db_pass = await SettingsService.get_value("ADMIN_WEB_PASSWORD")
     db_hash = await SettingsService.get_value("ADMIN_WEB_PASSWORD_HASH")
+
+    valid_usernames = {
+        settings.ADMIN_WEB_USERNAME.lower(),
+        str(json_settings.get("ADMIN_WEB_USERNAME", "")).lower(),
+    }
     if db_user:
         valid_usernames.add(str(db_user).lower().strip())
+    if not valid_usernames - {""}:
+        env_u = str(os.environ.get("ADMIN_WEB_USERNAME", "")).lower().strip()
+        if env_u:
+            valid_usernames.add(env_u)
     valid_usernames.discard("")
+
+    # Resolve authoritative bcrypt hash (prefer DB / live settings / JSON over stale process env)
+    active_hash = (
+        str(db_hash or "").strip()
+        or str(settings.ADMIN_WEB_PASSWORD_HASH or "").strip()
+        or str(json_settings.get("ADMIN_WEB_PASSWORD_HASH", "") or "").strip()
+        or str(os.environ.get("ADMIN_WEB_PASSWORD_HASH", "") or "").strip()
+    )
 
     is_primary_username = (
         u.lower() in valid_usernames
@@ -484,49 +574,39 @@ async def admin_login(
     )
 
     if is_primary_username:
-        expected_passwords = {
-            settings.ADMIN_WEB_PASSWORD,
-            str(json_settings.get("ADMIN_WEB_PASSWORD", "")),
-            str(os.environ.get("ADMIN_WEB_PASSWORD", "")),
-        }
-        if db_pass:
-            expected_passwords.add(str(db_pass).strip())
-        expected_passwords.discard("")
-
-        expected_hashes = {
-            settings.ADMIN_WEB_PASSWORD_HASH,
-            str(json_settings.get("ADMIN_WEB_PASSWORD_HASH", "")),
-            str(os.environ.get("ADMIN_WEB_PASSWORD_HASH", "")),
-        }
-        if db_hash:
-            expected_hashes.add(str(db_hash).strip())
-        expected_hashes.discard("")
-
-        if p in expected_passwords:
-            valid = True
-            username_found = u
+        if active_hash:
+            # When a bcrypt password hash is configured, rely strictly on it (never fall back to stale env plaintext)
+            try:
+                pw_bytes = p.encode("utf-8")
+                hash_bytes = active_hash.replace("$$", "$").encode("utf-8")
+                if bcrypt.checkpw(pw_bytes, hash_bytes):
+                    valid = True
+                    username_found = u
+            except Exception as e:
+                logger.error(f"Error checking bcrypt hash: {e}")
         else:
-            for h in expected_hashes:
-                if not h:
-                    continue
-                try:
-                    pw_bytes = p.encode("utf-8")
-                    hash_bytes = h.replace("$$", "$").encode("utf-8")
-                    if bcrypt.checkpw(pw_bytes, hash_bytes):
-                        valid = True
-                        username_found = u
-                        break
-                except Exception as e:
-                    logger.error(f"Error checking bcrypt hash: {e}")
+            expected_passwords = {
+                str(db_pass or "").strip(),
+                str(settings.ADMIN_WEB_PASSWORD or "").strip(),
+                str(json_settings.get("ADMIN_WEB_PASSWORD", "") or "").strip(),
+            }
+            if not (expected_passwords - {""}):
+                env_pw = str(os.environ.get("ADMIN_WEB_PASSWORD", "") or "").strip()
+                if env_pw:
+                    expected_passwords.add(env_pw)
+            expected_passwords.discard("")
+
+            for exp_pw in expected_passwords:
+                if hmac.compare_digest(p, exp_pw):
+                    valid = True
+                    username_found = u
+                    break
 
         # If logged in via installer/json credentials, ensure DB is kept in sync
         if valid:
             try:
-                from app.services.settings_service import SettingsService
                 if SettingsService.get_value("ADMIN_WEB_USERNAME") != username_found:
                     await SettingsService.set_value("ADMIN_WEB_USERNAME", username_found)
-                if p in expected_passwords and SettingsService.get_value("ADMIN_WEB_PASSWORD") != p:
-                    await SettingsService.set_value("ADMIN_WEB_PASSWORD", p)
             except Exception as e:
                 logger.debug(f"Could not sync admin credentials to DB: {e}")
 
@@ -540,30 +620,32 @@ async def admin_login(
         user_match = res.scalars().first()
         if user_match and user_match.role in [UserRole.ADMIN, UserRole.SUPER_ADMIN, "super_admin", "admin"]:
             if user_match.telegram_id in settings.ADMIN_TELEGRAM_IDS:
-                expected_pw = settings.ADMIN_WEB_PASSWORD
-                if expected_pw and p == expected_pw:
-                    valid = True
-                    admin_tg_id = user_match.telegram_id
-                    username_found = user_match.username or settings.ADMIN_WEB_USERNAME
-                else:
+                if active_hash:
                     try:
                         pw_bytes = p.encode("utf-8")
-                        hash_bytes = settings.ADMIN_WEB_PASSWORD_HASH.encode("utf-8")
+                        hash_bytes = active_hash.replace("$$", "$").encode("utf-8")
                         if bcrypt.checkpw(pw_bytes, hash_bytes):
                             valid = True
                             admin_tg_id = user_match.telegram_id
                             username_found = user_match.username or settings.ADMIN_WEB_USERNAME
                     except Exception:
                         pass
+                else:
+                    expected_pw = settings.ADMIN_WEB_PASSWORD
+                    if expected_pw and hmac.compare_digest(p, expected_pw):
+                        valid = True
+                        admin_tg_id = user_match.telegram_id
+                        username_found = user_match.username or settings.ADMIN_WEB_USERNAME
 
     # Handle invalid login credentials
     if not valid:
         fail_count, was_blocked = await security_store.record_login_failure(client_ip)
         if was_blocked:
+            bot = None
             try:
-                bot = get_telegram_bot()
                 primary_admin = settings.ADMIN_TELEGRAM_IDS[0] if settings.ADMIN_TELEGRAM_IDS else None
                 if primary_admin:
+                    bot = get_telegram_bot()
                     await bot.send_message(
                         chat_id=primary_admin,
                         text=f"🚨 <b>هشدار امنیتی</b>\n\nآی‌پی <code>{client_ip}</code> پس از ۵ بار تلاش ناموفق مسدود شد.",
@@ -571,6 +653,12 @@ async def admin_login(
                     )
             except Exception:
                 pass
+            finally:
+                if bot is not None:
+                    try:
+                        await bot.session.close()
+                    except Exception:
+                        pass
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="به دلیل ۵ تلاش ناموفق، آی‌پی شما به مدت ۱۵ دقیقه مسدود شد.",
@@ -600,6 +688,7 @@ async def admin_login(
             ttl_seconds=120,
         )
 
+        bot = None
         try:
             bot = get_telegram_bot()
             now_tehran = datetime.now(timezone(timedelta(hours=3, minutes=30))).strftime("%H:%M:%S")
@@ -623,6 +712,12 @@ async def admin_login(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail=f"خطا در ارسال کد تأیید تلگرام: {str(e)}",
                 )
+        finally:
+            if bot is not None:
+                try:
+                    await bot.session.close()
+                except Exception:
+                    pass
 
         return {
             "success": True,
@@ -637,7 +732,7 @@ async def admin_login(
         username=username_found,
         role=UserRole.SUPER_ADMIN,
     )
-    is_secure_cookie = (getattr(settings, "ENVIRONMENT", "").lower() == "production") and not getattr(settings, "DEBUG", False)
+    is_secure_cookie = _is_https_request(request)
     response.set_cookie(
         key="admin_token",
         value=token,
@@ -667,6 +762,14 @@ async def verify_2fa(
     """Verify 2FA Telegram OTP and issue JWT Admin token."""
     now = time.time()
     client_ip = _get_client_ip(request)
+
+    is_blocked, remaining = await security_store.check_ip_blocked(client_ip)
+    if is_blocked:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"دسترسی شما به دلیل تلاش‌های ناموفق مکرر تا {remaining} ثانیه دیگر مسدود است.",
+        )
+
     session = await security_store.get_otp_session(req.session_token)
 
     if not session:
@@ -675,8 +778,15 @@ async def verify_2fa(
             detail="نشست ورود منقضی شده یا نامعتبر است. لطفاً مجدداً وارد شوید.",
         )
 
+    if session.get("client_ip") and session.get("client_ip") != client_ip:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="آی‌پی درخواست با نشست ورود مطابقت ندارد. لطفاً مجدداً وارد شوید.",
+        )
+
     code_input = req.otp_code.strip()
-    is_valid_otp = (code_input == session.get("code", "").strip())
+    expected_code = str(session.get("code", "")).strip()
+    is_valid_otp = bool(expected_code) and hmac.compare_digest(code_input, expected_code)
 
     # Accept either Telegram OTP code OR valid Google Authenticator TOTP code
     if not is_valid_otp:
@@ -710,7 +820,7 @@ async def verify_2fa(
         role=UserRole.SUPER_ADMIN,
     )
 
-    is_secure_cookie = (getattr(settings, "ENVIRONMENT", "").lower() == "production") and not getattr(settings, "DEBUG", False)
+    is_secure_cookie = _is_https_request(request)
     response.set_cookie(
         key="admin_token",
         value=token,
@@ -721,6 +831,7 @@ async def verify_2fa(
     )
 
     # Send success alert to Telegram
+    bot = None
     try:
         bot = get_telegram_bot()
         now_tehran = datetime.now(timezone(timedelta(hours=3, minutes=30))).strftime("%H:%M:%S")
@@ -736,6 +847,12 @@ async def verify_2fa(
         )
     except Exception:
         pass
+    finally:
+        if bot is not None:
+            try:
+                await bot.session.close()
+            except Exception:
+                pass
 
     return {
         "success": True,
@@ -755,17 +872,11 @@ async def verify_2fa(
 @router.get("/admin/2fa/setup")
 async def setup_admin_2fa(
     regenerate: bool = Query(True, description="Whether to generate a fresh secret"),
-    admin: Optional[User] = Depends(get_optional_admin),
-    db: Optional[AsyncSession] = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
 ):
     """Generates a base32 secret and QR code for Google Authenticator 2FA."""
-    # Security: If 2FA is active and already configured, require admin authentication
-    if settings.ADMIN_2FA_ENABLED and settings.ADMIN_TOTP_SECRET and not admin:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="احراز هویت دوعاملی فعال است. لطفاً ابتدا وارد حساب مدیریت شوید.",
-        )
-
+    _require_super_admin(admin)
     if not regenerate and settings.ADMIN_TOTP_SECRET:
         secret = settings.ADMIN_TOTP_SECRET
     else:
@@ -806,6 +917,7 @@ async def list_telegram_bots(
     db: AsyncSession = Depends(get_db),
 ):
     """List all registered Telegram bots with their status."""
+    _require_super_admin(admin)
     bots_res = await db.execute(select(TelegramBot).order_by(TelegramBot.created_at.desc()))
     bots = bots_res.scalars().all()
     items = [
@@ -1060,7 +1172,6 @@ async def test_telegram_proxy_endpoint(
     if not proxy_url:
         raise HTTPException(status_code=400, detail="آدرس پروکسی الزامی است.")
 
-    import urllib.parse
     parsed = urllib.parse.urlparse(proxy_url)
     if parsed.scheme.lower() not in ("socks5", "socks5h", "socks4", "http", "https"):
         raise HTTPException(
@@ -1068,7 +1179,6 @@ async def test_telegram_proxy_endpoint(
             detail="پروتکل پروکسی نامعتبر است. فقط socks5, socks4, http, https پشتیبانی می‌شوند.",
         )
 
-    import time
     import aiohttp
     from aiohttp_socks import ProxyConnector
 
@@ -1087,7 +1197,7 @@ async def test_telegram_proxy_endpoint(
                     "message": f"اتصال به سرورهای تلگرام موفقیت‌آمیز بود (تاخیر: {latency_ms} میلی‌ثانیه).",
                 }
     except Exception as e:
-        logger.warning(f"Telegram proxy test failed for {proxy_url}: {e}")
+        logger.warning(f"Telegram proxy test failed for {_redact_proxy_url(proxy_url)}: {e}")
         return {
             "success": False,
             "error": str(e),
@@ -1544,6 +1654,7 @@ async def adjust_user_balance(
     admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
+    _require_super_admin(admin)
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="کاربر یافت نشد.")
@@ -1608,11 +1719,21 @@ async def update_user_role(
     admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
+    _require_super_admin(admin)
+
+    valid_roles = {r.value for r in UserRole}
+    role_val = (req.role or "").strip().lower()
+    if role_val not in valid_roles:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"نقش کاربری نامعتبر است. مقادیر مجاز: {', '.join(sorted(valid_roles))}",
+        )
+
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="کاربر یافت نشد.")
 
-    user.role = req.role
+    user.role = role_val
     await db.commit()
     return {"success": True, "role": user.role}
 
@@ -2076,6 +2197,7 @@ async def create_bank_card(
     db: AsyncSession = Depends(get_db),
 ):
     """Add a new bank card for Card-to-Card payments."""
+    _require_super_admin(admin)
     card_num = req.card_number.strip().replace(" ", "").replace("-", "")
     if not card_num:
         raise HTTPException(status_code=400, detail="شماره کارت نمی‌تواند خالی باشد.")
@@ -2129,6 +2251,7 @@ async def toggle_bank_card(
     db: AsyncSession = Depends(get_db),
 ):
     """Toggle active state of a bank card."""
+    _require_super_admin(admin)
     card = await db.get(BankCard, card_id)
     if not card:
         raise HTTPException(status_code=404, detail="کارت بانکی مورد نظر یافت نشد.")
@@ -2168,6 +2291,7 @@ async def delete_bank_card(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a bank card."""
+    _require_super_admin(admin)
     card = await db.get(BankCard, card_id)
     if not card:
         raise HTTPException(status_code=404, detail="کارت بانکی مورد نظر یافت نشد.")
@@ -2195,6 +2319,7 @@ async def list_payment_gateways(
     db: AsyncSession = Depends(get_db),
 ):
     """List all payment gateways, optionally filtered by provider."""
+    _require_super_admin(admin)
     query = select(PaymentGateway)
     if provider:
         query = query.where(PaymentGateway.provider == provider.lower())
@@ -2223,6 +2348,7 @@ async def create_payment_gateway(
     db: AsyncSession = Depends(get_db),
 ):
     """Add a new payment gateway instance (SEP, IDPay, Zarinpal, Crypto, etc.)."""
+    _require_super_admin(admin)
     prov = req.provider.strip().lower()
     if not prov:
         raise HTTPException(status_code=400, detail="نوع درگاه نمی‌تواند خالی باشد.")
@@ -2274,6 +2400,7 @@ async def update_payment_gateway(
     db: AsyncSession = Depends(get_db),
 ):
     """Update gateway title, configuration, active state, or sort order."""
+    _require_super_admin(admin)
     gw = await db.get(PaymentGateway, gw_id)
     if not gw:
         raise HTTPException(status_code=404, detail="درگاه مورد نظر یافت نشد.")
@@ -2328,6 +2455,7 @@ async def toggle_payment_gateway(
     db: AsyncSession = Depends(get_db),
 ):
     """Toggle active state of a payment gateway."""
+    _require_super_admin(admin)
     gw = await db.get(PaymentGateway, gw_id)
     if not gw:
         raise HTTPException(status_code=404, detail="درگاه مورد نظر یافت نشد.")
@@ -2360,6 +2488,7 @@ async def delete_payment_gateway(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a payment gateway instance."""
+    _require_super_admin(admin)
     gw = await db.get(PaymentGateway, gw_id)
     if not gw:
         raise HTTPException(status_code=404, detail="درگاه مورد نظر یافت نشد.")
@@ -2741,7 +2870,6 @@ async def quick_create_subscription(
             await db.commit()
             await db.refresh(candidate_panel)
 
-        import urllib.parse
         parsed_u = urllib.parse.urlparse(candidate_panel.base_url)
         sub_host = parsed_u.hostname or "127.0.0.1"
         target_server = Server(
@@ -4615,6 +4743,7 @@ async def delete_panel_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a 3X-UI panel and its associated servers/inbounds."""
+    _require_super_admin(admin)
     panel = await db.get(Panel, panel_id)
     if not panel:
         raise HTTPException(status_code=404, detail="پنل یافت نشد.")
@@ -5536,9 +5665,18 @@ async def delete_product(
 async def get_system_settings_list(
     admin: User = Depends(get_current_admin),
 ):
-    """Retrieve all dynamic system settings categorized cleanly (3-to-97 Rule)."""
+    """Retrieve all dynamic system settings categorized cleanly (3-to-97 Rule) with secrets redacted."""
     from app.services.settings_service import SettingsService
-    return await SettingsService.get_all()
+    rows = await SettingsService.get_all()
+    sanitized = []
+    for item in rows:
+        if isinstance(item, dict) and _is_sensitive_setting_key(item.get("key", "")):
+            redacted = dict(item)
+            redacted["value"] = "***REDACTED***" if item.get("value") else ""
+            sanitized.append(redacted)
+        else:
+            sanitized.append(item)
+    return sanitized
 
 
 @router.get("/settings")
@@ -5731,6 +5869,7 @@ async def get_payment_details_settings(
     admin: User = Depends(get_current_admin),
 ):
     """Fetch live card, crypto, and Zarinpal payment gateway configurations."""
+    _require_super_admin(admin)
     c2c_raw = get_live_env("CARD_TO_CARD_ENABLED", "false")
     c2c_enabled = str(c2c_raw).lower() in ("true", "1", "yes", "on")
 
@@ -5752,7 +5891,7 @@ async def get_payment_details_settings(
     bep20_enabled = str(bep20_raw).lower() in ("true", "1", "yes", "on")
 
     wallet_bep20 = str(
-        get_live_env("CRYPTO_WALLET_BEP20", getattr(settings, "CRYPTO_WALLET_BEP20", "0x587EF4ea392c6947688533fb0550Bae94B8f0E8a"))
+        get_live_env("CRYPTO_WALLET_BEP20", getattr(settings, "CRYPTO_WALLET_BEP20", ""))
     )
 
     try:
@@ -5810,6 +5949,7 @@ async def update_payment_details_settings(
     db: AsyncSession = Depends(get_db),
 ):
     """Update card, crypto, and Zarinpal payment credentials with live process synchronization."""
+    _require_super_admin(admin)
     updated = {}
     if req.card_number is not None:
         val = req.card_number.strip()
@@ -5956,25 +6096,30 @@ async def get_admin_security_settings(
 @router.post("/settings/security")
 async def update_admin_security_settings(
     req: AdminSecurityUpdateRequest,
+    request: Request,
+    response: Response,
     admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Update web admin username, password, 2FA toggle, and target Telegram ID with password validation."""
-    # Fix 2.2: Verify current_password before allowing security or credential changes
+    _require_super_admin(admin)
+
+    # Verify current_password before allowing security or credential changes
     cur_pw = (req.current_password or "").strip()
     is_valid_pw = False
-    if settings.ADMIN_WEB_PASSWORD and cur_pw == settings.ADMIN_WEB_PASSWORD:
-        is_valid_pw = True
-    else:
+    active_hash = str(settings.ADMIN_WEB_PASSWORD_HASH or "").strip()
+    if active_hash:
         try:
-            if settings.ADMIN_WEB_PASSWORD_HASH and bcrypt.checkpw(cur_pw.encode("utf-8"), settings.ADMIN_WEB_PASSWORD_HASH.encode("utf-8")):
+            if bcrypt.checkpw(cur_pw.encode("utf-8"), active_hash.replace("$$", "$").encode("utf-8")):
                 is_valid_pw = True
         except Exception:
             pass
+    elif settings.ADMIN_WEB_PASSWORD and hmac.compare_digest(cur_pw, settings.ADMIN_WEB_PASSWORD):
+        is_valid_pw = True
 
     if not is_valid_pw:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail="رمز عبور فعلی مدیریت نامعتبر است. جهت اعمال تغییرات امنیتی، ورود رمز عبور صحیح الزامی می‌باشد.",
         )
 
@@ -5983,6 +6128,7 @@ async def update_admin_security_settings(
 
     if req.admin_web_username is not None and req.admin_web_username.strip():
         new_user = req.admin_web_username.strip()
+        os.environ.pop("ADMIN_WEB_USERNAME", None)
         settings.ADMIN_WEB_USERNAME = new_user
         update_env_variable("ADMIN_WEB_USERNAME", new_user)
         from app.services.settings_service import SettingsService
@@ -5993,12 +6139,15 @@ async def update_admin_security_settings(
 
     if req.admin_web_password is not None and req.admin_web_password.strip():
         new_pw = req.admin_web_password.strip()
-        settings.ADMIN_WEB_PASSWORD = new_pw
-        update_env_variable("ADMIN_WEB_PASSWORD", new_pw)
         new_hash = bcrypt.hashpw(new_pw.encode("utf-8"), bcrypt.gensalt(12)).decode("utf-8")
+        os.environ.pop("ADMIN_WEB_PASSWORD", None)
+        os.environ.pop("ADMIN_WEB_PASSWORD_HASH", None)
+        settings.ADMIN_WEB_PASSWORD = ""
+        update_env_variable("ADMIN_WEB_PASSWORD", "")
+        settings.ADMIN_WEB_PASSWORD_HASH = new_hash
         update_env_variable("ADMIN_WEB_PASSWORD_HASH", new_hash)
         from app.services.settings_service import SettingsService
-        await SettingsService.set_value("ADMIN_WEB_PASSWORD", new_pw, session=db)
+        await SettingsService.set_value("ADMIN_WEB_PASSWORD", "", session=db)
         await SettingsService.set_value("ADMIN_WEB_PASSWORD_HASH", new_hash, session=db)
         updated.append("password=******")
         password_changed = True
@@ -6018,7 +6167,7 @@ async def update_admin_security_settings(
             update_env_variable("ADMIN_TELEGRAM_IDS", ",".join(str(x) for x in cur_ids))
         updated.append(f"2fa_telegram_id={req.admin_2fa_telegram_id}")
 
-    # Fix 2.3: Invalidate all existing tokens if password changed
+    # Invalidate all existing tokens if password changed
     if password_changed:
         await revoke_all_tokens()
 
@@ -6030,12 +6179,28 @@ async def update_admin_security_settings(
     )
     await db.commit()
 
+    is_secure_cookie = _is_https_request(request)
     new_token = None
-    if not password_changed:
+    if password_changed:
+        response.delete_cookie(
+            key="admin_token",
+            httponly=True,
+            secure=is_secure_cookie,
+            samesite="lax",
+        )
+    else:
         new_token = create_admin_token(
             telegram_id=getattr(admin, "telegram_id", 0) or 0,
             username=settings.ADMIN_WEB_USERNAME,
             role=getattr(admin, "role", "super_admin") or "super_admin",
+        )
+        response.set_cookie(
+            key="admin_token",
+            value=new_token,
+            max_age=86400 * 7,
+            httponly=True,
+            secure=is_secure_cookie,
+            samesite="lax",
         )
 
     return {
@@ -6055,15 +6220,18 @@ async def update_admin_security_settings(
 @router.post("/settings/change-username")
 async def change_admin_username(
     req: ChangeUsernameRequest,
+    request: Request,
     response: Response,
     admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Dedicated endpoint to change the webpanel admin username cleanly and immediately.
-    Updates in-memory settings, .env, system_settings database table, and the active User entity.
+    Updates in-memory settings, system_settings database table, and the calling admin User entity.
     Issues a fresh authenticated session token with the new username.
     """
+    _require_super_admin(admin)
+
     new_user = req.new_username.strip()
     if not new_user:
         raise HTTPException(status_code=400, detail="نام کاربری نمی‌تواند خالی باشد.")
@@ -6075,38 +6243,32 @@ async def change_admin_username(
     if not re.match(r"^[a-zA-Z0-9_\-\.@]+$", new_user):
         raise HTTPException(status_code=400, detail="نام کاربری فقط می‌تواند شامل حروف انگلیسی، اعداد، خط فاصله و زیرخط باشد.")
 
-    # If current_password is provided, verify it
+    # If current_password is provided, verify it cleanly
     if req.current_password:
         cur_p = req.current_password.strip()
-        expected_pw = settings.ADMIN_WEB_PASSWORD
-        is_valid = (expected_pw and cur_p == expected_pw)
-        if not is_valid and settings.ADMIN_WEB_PASSWORD_HASH:
+        is_valid = False
+        active_hash = str(settings.ADMIN_WEB_PASSWORD_HASH or "").strip()
+        if active_hash:
             try:
-                import bcrypt
-                is_valid = bcrypt.checkpw(cur_p.encode("utf-8"), settings.ADMIN_WEB_PASSWORD_HASH.encode("utf-8"))
+                is_valid = bcrypt.checkpw(cur_p.encode("utf-8"), active_hash.replace("$$", "$").encode("utf-8"))
             except Exception:
                 pass
+        elif settings.ADMIN_WEB_PASSWORD and hmac.compare_digest(cur_p, settings.ADMIN_WEB_PASSWORD):
+            is_valid = True
         if not is_valid:
-            raise HTTPException(status_code=401, detail="رمز عبور فعلی وارد شده نادرست است.")
+            raise HTTPException(status_code=400, detail="رمز عبور فعلی وارد شده نادرست است.")
 
     old_user = settings.ADMIN_WEB_USERNAME
 
-    # 1. Update settings & .env
+    # 1. Update settings & persistent store
+    os.environ.pop("ADMIN_WEB_USERNAME", None)
     settings.ADMIN_WEB_USERNAME = new_user
     update_env_variable("ADMIN_WEB_USERNAME", new_user)
 
-    # 2. Update Database user records for admin
+    # 2. Update ONLY the calling admin's DB record (do not overwrite other admins)
     if admin:
         admin.username = new_user
         db.add(admin)
-
-    # Also update any other admin/super_admin users in DB
-    other_admins = (await db.execute(
-        select(User).where(User.role.in_([UserRole.ADMIN, UserRole.SUPER_ADMIN]))
-    )).scalars().all()
-    for u in other_admins:
-        u.username = new_user
-        db.add(u)
 
     await record_audit(
         db,
@@ -6129,13 +6291,14 @@ async def change_admin_username(
         expires_in_seconds=86400 * 7,
     )
 
+    is_secure_cookie = _is_https_request(request)
     response.set_cookie(
         key="admin_token",
         value=fresh_token,
         max_age=86400 * 7,
         httponly=True,
         samesite="lax",
-        secure=False,
+        secure=is_secure_cookie,
     )
 
     return {
@@ -6296,6 +6459,8 @@ async def add_bot_admin(
     db: AsyncSession = Depends(get_db),
 ):
     """Promote a user to Telegram Bot Admin by Telegram ID or @username."""
+    _require_super_admin(admin)
+
     ident = req.identifier.strip()
     if not ident:
         raise HTTPException(status_code=400, detail="لطفاً آیدی عددی یا نام‌کاربری تلگرام را وارد کنید.")
@@ -6349,6 +6514,7 @@ async def add_bot_admin(
         update_env_variable("ADMIN_TELEGRAM_IDS", ids_str)
 
     # 3. Notify user via Telegram Bot
+    bot = None
     try:
         bot = get_telegram_bot()
         await bot.send_message(
@@ -6361,6 +6527,12 @@ async def add_bot_admin(
         )
     except Exception as e:
         logger.warning(f"Could not send promotion message to {target_tg_id}: {e}")
+    finally:
+        if bot is not None:
+            try:
+                await bot.session.close()
+            except Exception:
+                pass
 
     return {
         "success": True,
@@ -6375,6 +6547,8 @@ async def remove_bot_admin(
     db: AsyncSession = Depends(get_db),
 ):
     """Demote a Telegram Bot Admin to customer and remove from admin IDs."""
+    _require_super_admin(admin)
+
     # 1. Check if trying to remove the primary admin from ADMIN_TELEGRAM_IDS
     cur_ids = list(getattr(settings, "ADMIN_TELEGRAM_IDS", []))
     primary_id = cur_ids[0] if cur_ids else None
@@ -6396,6 +6570,7 @@ async def remove_bot_admin(
         await db.commit()
 
     # 3. Notify user via Bot
+    bot = None
     try:
         bot = get_telegram_bot()
         await bot.send_message(
@@ -6405,6 +6580,12 @@ async def remove_bot_admin(
         )
     except Exception:
         pass
+    finally:
+        if bot is not None:
+            try:
+                await bot.session.close()
+            except Exception:
+                pass
 
     return {
         "success": True,
@@ -6459,6 +6640,7 @@ async def trigger_xui_manual_backup(
     admin: User = Depends(get_current_admin),
 ):
     """Manually triggers an X-UI database backup."""
+    _require_super_admin(admin)
     from app.modules.xui_backup.service import create_xui_backup
     backup_file = create_xui_backup(action_name="manual")
     if not backup_file:
@@ -6478,6 +6660,7 @@ async def get_xui_backups_list(
     admin: User = Depends(get_current_admin),
 ):
     """Returns list of existing 3X-UI backups."""
+    _require_super_admin(admin)
     from app.modules.xui_backup.service import list_xui_backups
     backups = list_xui_backups()
     return {
@@ -6493,6 +6676,7 @@ async def download_xui_backup(
     admin: User = Depends(get_current_admin),
 ):
     """Download a specific 3X-UI SQLite backup file securely."""
+    _require_super_admin(admin)
     from app.modules.xui_backup.service import get_backup_dir
     clean_name = filename.strip()
     if (
@@ -6535,6 +6719,7 @@ async def restore_xui_db_backup(
     req: RestoreBackupRequest,
     admin: User = Depends(get_current_admin),
 ):
+    _require_super_admin(admin)
     """Restores a specific X-UI backup by filename and restarts container 3x."""
     from app.modules.xui_backup.service import restore_xui_backup
     if not req.filename or not req.filename.strip():

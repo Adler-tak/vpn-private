@@ -116,26 +116,29 @@ class ResellerService:
         if not user:
             raise ValueError(f"کاربری با شناسه «{user_identifier}» یافت نشد.")
 
-        # Ensure user role is RESELLER
-        user.role = UserRole.RESELLER
+        # Preserve ADMIN / SUPER_ADMIN privileges; otherwise assign RESELLER role
+        if user.role not in (UserRole.ADMIN, UserRole.SUPER_ADMIN):
+            user.role = UserRole.RESELLER
 
         # Check existing Reseller row
         reseller_stmt = select(Reseller).where(Reseller.user_id == user.id)
         reseller = (await db.execute(reseller_stmt)).scalars().first()
 
-        credit_limit_irr = credit_limit_toman * 10
+        safe_discount = max(0, min(100, int(discount_percent)))
+        safe_credit_toman = max(0, int(credit_limit_toman))
+        credit_limit_irr = safe_credit_toman * 10
 
         if not reseller:
             reseller = Reseller(
                 id=uuid.uuid4(),
                 user_id=user.id,
-                discount_percent=discount_percent,
+                discount_percent=safe_discount,
                 credit_limit_irr=credit_limit_irr,
                 is_active=is_active,
             )
             db.add(reseller)
         else:
-            reseller.discount_percent = discount_percent
+            reseller.discount_percent = safe_discount
             reseller.credit_limit_irr = credit_limit_irr
             reseller.is_active = is_active
 
@@ -149,7 +152,7 @@ class ResellerService:
             "username": user.username,
             "first_name": user.first_name,
             "discount_percent": reseller.discount_percent,
-            "credit_limit_toman": credit_limit_toman,
+            "credit_limit_toman": safe_credit_toman,
             "is_active": reseller.is_active,
         }
 
@@ -198,7 +201,7 @@ class ResellerService:
             return False
 
         user = await db.get(User, reseller.user_id)
-        if user:
+        if user and user.role not in (UserRole.ADMIN, UserRole.SUPER_ADMIN):
             user.role = UserRole.CUSTOMER
 
         await db.delete(reseller)

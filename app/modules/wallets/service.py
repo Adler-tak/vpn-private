@@ -2,10 +2,15 @@
 import logging
 import uuid
 from typing import Optional
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models.user import Wallet, User
 from app.modules.accounting.service import AccountingService
+from app.core.constants import (
+    ACCOUNT_CASH_GATEWAY,
+    ACCOUNT_CUSTOMER_WALLETS,
+    ACCOUNT_AFFILIATE_EXPENSE,
+)
 from app.core.exceptions import InsufficientFundsError, VPNPrivateError
 
 logger = logging.getLogger(__name__)
@@ -48,8 +53,13 @@ class WalletService:
             raise VPNPrivateError("Credit amount must be positive.")
 
         wallet = await self.get_or_create_wallet(user_id)
-        wallet.balance_irr += amount_irr
+        await self.session.execute(
+            update(Wallet)
+            .where(Wallet.id == wallet.id)
+            .values(balance_irr=Wallet.balance_irr + amount_irr)
+        )
         await self.session.flush()
+        await self.session.refresh(wallet)
 
         # Double-entry ledger based on transaction category
         if reason == "AFFILIATE_COMMISSION":
@@ -63,6 +73,24 @@ class WalletService:
                 user_id=str(user_id),
                 order_id=payment_id,
                 amount_irr=amount_irr,
+            )
+        elif reason in ("LUCKY_WHEEL", "PROMO_BONUS"):
+            await self.accounting.create_balanced_entry(
+                debit_code=ACCOUNT_AFFILIATE_EXPENSE,
+                credit_code=ACCOUNT_CUSTOMER_WALLETS,
+                amount_irr=amount_irr,
+                ref_type=reason,
+                ref_id=payment_id,
+                description=f"اعتبار هدیه ({reason}) به کیف پول کاربر {user_id}",
+            )
+        elif reason in ("ADMIN_TOPUP", "ADMIN_ADJUSTMENT", "WEB_ADMIN_TOPUP", "WEB_ADMIN_ADJUSTMENT"):
+            await self.accounting.create_balanced_entry(
+                debit_code=ACCOUNT_CASH_GATEWAY,
+                credit_code=ACCOUNT_CUSTOMER_WALLETS,
+                amount_irr=amount_irr,
+                ref_type="ADMIN_ADJUSTMENT",
+                ref_id=payment_id,
+                description=f"تعدیل/شارژ دستی کیف پول کاربر {user_id} توسط مدیریت",
             )
         else:
             await self.accounting.record_wallet_topup(
@@ -80,25 +108,41 @@ class WalletService:
         order_id: str,
         reason: str = "PURCHASE",
     ) -> int:
-        """Debit customer wallet with row-level lock and overdraft check."""
+        """Debit customer wallet using atomic conditional SQL to prevent double-spend on SQLite & PostgreSQL."""
         if amount_irr <= 0:
             raise VPNPrivateError("Debit amount must be positive.")
 
         wallet = await self.get_or_create_wallet(user_id)
-        if wallet.balance_irr < amount_irr:
+        res = await self.session.execute(
+            update(Wallet)
+            .where(Wallet.id == wallet.id, Wallet.balance_irr >= amount_irr)
+            .values(balance_irr=Wallet.balance_irr - amount_irr)
+        )
+        if (res.rowcount or 0) != 1:
+            await self.session.refresh(wallet)
             raise InsufficientFundsError(
                 f"موجودی کیف پول کافی نیست. موجودی فعلی: {wallet.balance_toman:,} تومان، مبلغ مورد نیاز: {amount_irr // 10:,} تومان"
             )
 
-        wallet.balance_irr -= amount_irr
         await self.session.flush()
+        await self.session.refresh(wallet)
 
-        # Double-entry ledger
-        await self.accounting.record_order_purchase_from_wallet(
-            user_id=str(user_id),
-            order_id=order_id,
-            amount_irr=amount_irr,
-        )
+        # Double-entry ledger: distinguish admin balance adjustments from product revenue
+        if reason in ("ADMIN_ADJUSTMENT", "ADMIN_DEBIT", "WEB_ADMIN_ADJUSTMENT", "WEB_ADMIN_DEBIT"):
+            await self.accounting.create_balanced_entry(
+                debit_code=ACCOUNT_CUSTOMER_WALLETS,
+                credit_code=ACCOUNT_CASH_GATEWAY,
+                amount_irr=amount_irr,
+                ref_type="ADMIN_ADJUSTMENT",
+                ref_id=order_id,
+                description=f"کسر/تعدیل دستی کیف پول کاربر {user_id} توسط مدیریت",
+            )
+        else:
+            await self.accounting.record_order_purchase_from_wallet(
+                user_id=str(user_id),
+                order_id=order_id,
+                amount_irr=amount_irr,
+            )
         logger.info(f"Debited {amount_irr:,} IRR from user {user_id}. New balance: {wallet.balance_irr:,} IRR")
         return wallet.balance_irr
 

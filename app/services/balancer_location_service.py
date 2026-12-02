@@ -378,44 +378,28 @@ class BalancerLocationService:
 
     @classmethod
     def get_active_tags_sync(cls, provider: Optional[str] = None) -> List[str]:
-        """Synchronous wrapper for get_active_tags using a temporary SQLite connection or fallback."""
-        import sqlite3
-        import os
-        db_path = os.getenv("DATABASE_URL", "")
-        # If SQLite path is available in sqlite:/// format
-        raw_path = None
-        if "sqlite:///" in db_path:
-            raw_path = db_path.replace("sqlite+aiosqlite:///", "").replace("sqlite:///", "")
-        elif os.path.exists("vpn_private.db"):
-            raw_path = "vpn_private.db"
-        elif os.path.exists("/app/vpn_private.db"):
-            raw_path = "/app/vpn_private.db"
-        elif os.path.exists("/opt/vpn-private/vpn_private.db"):
-            raw_path = "/opt/vpn-private/vpn_private.db"
-
-        if raw_path and os.path.exists(raw_path):
-            try:
-                conn = sqlite3.connect(raw_path)
-                cursor = conn.cursor()
+        """Synchronous wrapper for get_active_tags using SQLAlchemy sync_session_factory ORM (SQLite & PostgreSQL)."""
+        try:
+            from app.database.session import sync_session_factory
+            with sync_session_factory() as db:
+                query = select(BalancerLocation.balancer_tag).where(BalancerLocation.is_active.is_(True))
                 if provider:
                     p = provider.lower().strip()
                     if p == "pia":
-                        rows = cursor.execute(
-                            "SELECT balancer_tag FROM balancer_locations WHERE is_active=1 AND is_supported_pia=1 AND active_provider IN ('both', 'pia')"
-                        ).fetchall()
+                        query = query.where(
+                            BalancerLocation.is_supported_pia.is_(True),
+                            BalancerLocation.active_provider.in_(["both", "pia"]),
+                        )
                     elif p in ("windscribe", "wd"):
-                        rows = cursor.execute(
-                            "SELECT balancer_tag FROM balancer_locations WHERE is_active=1 AND is_supported_wd=1 AND active_provider IN ('both', 'windscribe')"
-                        ).fetchall()
-                    else:
-                        rows = cursor.execute("SELECT balancer_tag FROM balancer_locations WHERE is_active=1").fetchall()
-                else:
-                    rows = cursor.execute("SELECT balancer_tag FROM balancer_locations WHERE is_active=1").fetchall()
-                conn.close()
-                if rows:
-                    return [r[0] for r in rows]
-            except Exception:
-                pass
+                        query = query.where(
+                            BalancerLocation.is_supported_wd.is_(True),
+                            BalancerLocation.active_provider.in_(["both", "windscribe"]),
+                        )
+                tags = list(db.execute(query).scalars().all())
+                if tags:
+                    return tags
+        except Exception as exc:
+            logger.debug(f"Could not load active balancer tags synchronously via ORM: {exc}")
 
         if provider and provider.lower() == "pia":
             return [t for t in DEFAULT_ACTIVE_TAGS if t not in ["SE", "TR"]]

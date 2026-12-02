@@ -1,5 +1,6 @@
 """Voucher Management & Redemption Service."""
 import io
+import html
 import base64
 import logging
 import re
@@ -9,7 +10,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Tuple, Any
 
 import qrcode
-from sqlalchemy import select, delete, func, and_
+from sqlalchemy import select, delete, update, func, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -287,11 +288,15 @@ class VoucherService:
                 )
                 voucher = (await self.session.execute(stmt_up)).scalar_one_or_none()
 
-        # 3. If still not found, check by username alone
+        # 3. If still not found, check by username alone (ONLY passwordless, non-gift vouchers)
         if not voucher:
             stmt_u = (
                 select(Voucher)
-                .where(Voucher.username == raw_clean)
+                .where(
+                    Voucher.username == raw_clean,
+                    Voucher.password.is_(None),
+                    or_(Voucher.batch_id.is_(None), Voucher.batch_id != "telegram_gift"),
+                )
                 .options(selectinload(Voucher.product))
                 .with_for_update()
             )
@@ -315,15 +320,32 @@ class VoucherService:
             }
 
         now = datetime.now(timezone.utc)
-        if voucher.expires_at and voucher.expires_at < now:
-            return {
-                "success": False,
-                "error": "EXPIRED",
-                "message": "⚠️ مهلت استفاده از این کارت ووچر به پایان رسیده و منقضی شده است.",
-            }
+        if voucher.expires_at:
+            exp_dt = voucher.expires_at
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            if exp_dt < now:
+                return {
+                    "success": False,
+                    "error": "EXPIRED",
+                    "message": "⚠️ مهلت استفاده از این کارت ووچر به پایان رسیده و منقضی شده است.",
+                }
 
         # --- Process by voucher type ---
         if voucher.voucher_type == "wallet_credit":
+            # Atomic single-use claim (safe on both SQLite and PostgreSQL)
+            claim_res = await self.session.execute(
+                update(Voucher)
+                .where(Voucher.id == voucher.id, Voucher.is_used.is_(False))
+                .values(is_used=True, used_at=now, used_by_telegram_id=user.telegram_id)
+            )
+            if (claim_res.rowcount or 0) != 1:
+                return {
+                    "success": False,
+                    "error": "ALREADY_USED",
+                    "message": "⚠️ این کارت ووچر قبلاً استفاده شده است!\nهر کارت فقط ۱ بار قابل فعال‌سازی می‌باشد.",
+                }
+
             amount_toman = voucher.amount_toman
             amount_irr = amount_toman * 10
             wallet_service = WalletService(self.session)
@@ -334,10 +356,8 @@ class VoucherService:
                 reason="VOUCHER_REDEMPTION",
             )
 
-            voucher.is_used = True
-            voucher.used_at = now
-            voucher.used_by_telegram_id = user.telegram_id
             await self.session.flush()
+            await self.session.refresh(voucher)
 
             logger.info(
                 f"User {user.telegram_id} redeemed credit voucher {voucher.code} for {amount_toman:,} Toman."
@@ -388,6 +408,20 @@ class VoucherService:
                     "message": "❌ هیچ پلن یا محصول فعالی در سیستم یافت نشد. لطفاً با پشتیبانی تماس بگیرید.",
                 }
 
+            # Atomic single-use claim BEFORE provisioning (safe on both SQLite and PostgreSQL)
+            claim_res = await self.session.execute(
+                update(Voucher)
+                .where(Voucher.id == voucher.id, Voucher.is_used.is_(False))
+                .values(is_used=True, used_at=now, used_by_telegram_id=user.telegram_id)
+            )
+            if (claim_res.rowcount or 0) != 1:
+                return {
+                    "success": False,
+                    "error": "ALREADY_USED",
+                    "message": "⚠️ این کارت ووچر قبلاً استفاده شده است!\nهر کارت فقط ۱ بار قابل فعال‌سازی می‌باشد.",
+                }
+            await self.session.flush()
+
             # Exact days to grant: honoring 12 months = 365 days fix
             days_to_grant = voucher.duration_days or calculate_duration_days(voucher.duration_months or 1)
             months_display = voucher.duration_months or (12 if days_to_grant == 365 else max(1, days_to_grant // 30))
@@ -415,17 +449,21 @@ class VoucherService:
                 logger.error(f"Error provisioning voucher plan subscription: {exc}", exc_info=True)
                 order.status = OrderStatus.PROVISIONING_FAILED
                 order.provisioning_error = str(exc)
+                # Release voucher claim since provisioning failed
+                await self.session.execute(
+                    update(Voucher)
+                    .where(Voucher.id == voucher.id)
+                    .values(is_used=False, used_at=None, used_by_telegram_id=None)
+                )
                 await self.session.flush()
                 return {
                     "success": False,
                     "error": "PROVISION_FAILED",
-                    "message": f"❌ خطا در فعال‌سازی و ساخت اشتراک در سرور: {exc}\nلطفاً موضوع را به پشتیبانی اطلاع دهید.",
+                    "message": f"❌ خطا در فعال‌سازی و ساخت اشتراک در سرور: {html.escape(str(exc))}\nلطفاً موضوع را به پشتیبانی اطلاع دهید.",
                 }
 
-            voucher.is_used = True
-            voucher.used_at = now
-            voucher.used_by_telegram_id = user.telegram_id
             await self.session.flush()
+            await self.session.refresh(voucher)
 
             logger.info(
                 f"User {user.telegram_id} redeemed plan voucher {voucher.code} (months: {months_display}, days: {days_to_grant}). Subscription ID: {subscription.id}"
@@ -440,13 +478,13 @@ class VoucherService:
                 "voucher": voucher,
                 "message": (
                     f"🎉 <b>کارت اشتراک با موفقیت فعال شد!</b> 🌐✨\n\n"
-                    f"📦 طرح: <b>{product.name}</b>\n"
+                    f"📦 طرح: <b>{html.escape(product.name or '')}</b>\n"
                     f"⏳ مدت اعتبار: <b>{days_to_grant} روز ({months_display} ماه کامل)</b>\n"
                     f"📊 حجم مجاز: <b>{product.traffic_display}</b>\n"
-                    f"🌍 لوکیشن: <b>{conn.get('flag', '')} {conn.get('location', '')}</b>\n"
-                    f"🔒 پروتکل: <b>{conn.get('protocol', 'VLESS')}</b>\n\n"
+                    f"🌍 لوکیشن: <b>{html.escape(str(conn.get('flag', '')))} {html.escape(str(conn.get('location', '')))}</b>\n"
+                    f"🔒 پروتکل: <b>{html.escape(str(conn.get('protocol', 'VLESS')))}</b>\n\n"
                     f"🔗 <b>لینک هوشمند سابسکریپشن:</b>\n"
-                    f"<code>{conn['subscription_url']}</code>\n\n"
+                    f"<code>{html.escape(str(conn['subscription_url']))}</code>\n\n"
                     f"📱 <b>نرم‌افزار پیشنهادی (Happ Proxy):</b>\n"
                     f"🍏 <a href=\"https://apps.apple.com/app/happ-proxy-utility/id6504287215\">دانلود نسخه iOS (آیفون)</a>\n"
                     f"🤖 <a href=\"https://play.google.com/store/apps/details?id=com.happproxy\">دانلود نسخه اندروید</a>\n\n"

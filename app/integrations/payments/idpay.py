@@ -110,13 +110,55 @@ class IDPayGateway(BasePaymentGateway):
         async with httpx.AsyncClient(timeout=20.0) as client:
             try:
                 resp = await client.post(self.VERIFY_URL, json=payload, headers=self._get_headers())
-                data = resp.json() if resp.text else {}
+                raw = resp.json() if resp.text else {}
+                data = raw if isinstance(raw, dict) else {}
 
                 status = data.get("status")
                 # 100 = Payment confirmed, 101 = Payment already confirmed
-                if status in (100, 101, "100", "101"):
-                    track_id = str(data.get("track_id", ""))
-                    payment_info = data.get("payment") or {}
+                if resp.status_code == 200 and status in (100, 101, "100", "101"):
+                    expected_order_id = str(order_id or authority).strip()
+                    returned_order_id = str(data.get("order_id") or "").strip()
+                    if returned_order_id != expected_order_id:
+                        logger.warning(
+                            f"IDPay order_id mismatch: expected={expected_order_id}, got={returned_order_id}"
+                        )
+                        return PaymentVerifyResult(
+                            success=False,
+                            error_message="شناسه سفارش بازگشتی از آیدی‌پی با سفارش اصلی مطابقت ندارد.",
+                            raw_response=data,
+                        )
+
+                    try:
+                        verified_amount = int(data.get("amount") or 0)
+                    except (TypeError, ValueError):
+                        verified_amount = 0
+                    if verified_amount != amount_irr:
+                        logger.warning(
+                            f"IDPay amount mismatch: expected={amount_irr}, got={verified_amount}"
+                        )
+                        return PaymentVerifyResult(
+                            success=False,
+                            error_message="مبلغ تاییدشده در آیدی‌پی با مبلغ سفارش مطابقت ندارد.",
+                            raw_response=data,
+                        )
+
+                    payment_info = data.get("payment") if isinstance(data.get("payment"), dict) else {}
+                    if payment_info.get("amount") is not None:
+                        try:
+                            paid_amt = int(payment_info.get("amount"))
+                        except (TypeError, ValueError):
+                            paid_amt = 0
+                        if paid_amt != amount_irr:
+                            logger.warning(
+                                f"IDPay payment.amount mismatch: expected={amount_irr}, got={paid_amt}"
+                            )
+                            return PaymentVerifyResult(
+                                success=False,
+                                error_message="مبلغ پرداختی ثبت‌شده در آیدی‌پی با مبلغ سفارش مطابقت ندارد.",
+                                raw_response=data,
+                            )
+
+                    track_id = str(data.get("track_id") or "").strip()
                     card_pan = payment_info.get("card_no") or ""
                     return PaymentVerifyResult(
                         success=True,

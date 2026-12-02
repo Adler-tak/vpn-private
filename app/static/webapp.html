@@ -224,14 +224,14 @@
               <div class="text-[10px] text-slate-400">تمدید خودکار سرویس قبل از اتمام حجم یا زمان</div>
             </div>
           </div>
-          <label class="relative inline-flex items-center cursor-pointer">
-            <input type="checkbox" id="toggle-sub-autorenew" onchange="toggleCurrentSubAutoRenew()" class="sr-only peer">
-            <div class="w-9 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
-          </label>
+          <button type="button" id="btn-sub-autorenew" onclick="toggleCurrentSubAutoRenew()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-slate-800/90 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-slate-200 whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+            <span>خاموش (غیرفعال)</span>
+          </button>
         </div>
 
         <!-- Emergency Grace Button (1 Day / 1 GB) -->
-        <button onclick="triggerEmergencyGrace()" class="w-full py-2 px-3 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold text-xs transition flex items-center justify-center gap-1.5 active:scale-95">
+        <button type="button" id="btn-emergency-grace" onclick="triggerEmergencyGrace()" class="w-full py-2 px-3 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold text-xs transition flex items-center justify-center gap-1.5 active:scale-95">
           <span>🆘</span>
           <span>اتصال اضطراری ۲۴ ساعته (۱ گیگابایت امانی)</span>
         </button>
@@ -424,7 +424,7 @@
               <i class="bi bi-clipboard text-xs"></i>
               <span>کپی لینک هدیه</span>
             </button>
-            <a id="btn-share-gift-tg" href="#" target="_blank" class="py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-bold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95 shadow-md">
+            <a id="btn-share-gift-tg" href="#" target="_blank" rel="noopener noreferrer" class="py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-bold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95 shadow-md">
               <i class="bi bi-telegram text-xs"></i>
               <span>ارسال در تلگرام</span>
             </a>
@@ -601,15 +601,46 @@
     let appData = null;
     let selectedSub = null;
     let selectedRenewProduct = null;
+    let isBuyingProduct = false;
+    let isActivatingGrace = false;
+    let isTogglingAutoRenew = false;
+
+    // HTML escaping helper (XSS prevention)
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     // Toast utility
+    let toastTimeout = null;
     function showToast(msg, icon = '✅') {
       const toast = document.getElementById('toast');
-      document.getElementById('toast-msg').innerText = msg;
-      document.getElementById('toast-icon').innerText = icon;
+      let normalizedIcon = icon;
+      let hapticType = 'success';
+      if (icon === 'error') {
+        normalizedIcon = '❌';
+        hapticType = 'error';
+      } else if (icon === 'success') {
+        normalizedIcon = '✅';
+        hapticType = 'success';
+      } else if (icon === 'warning') {
+        normalizedIcon = '⚠️';
+        hapticType = 'warning';
+      } else if (icon === '❌') {
+        hapticType = 'error';
+      } else if (icon === '⚠️') {
+        hapticType = 'warning';
+      }
+      document.getElementById('toast-msg').textContent = String(msg ?? '');
+      document.getElementById('toast-icon').textContent = normalizedIcon;
       toast.classList.remove('hidden');
-      if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-      setTimeout(() => {
+      if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred(hapticType);
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
         toast.classList.add('hidden');
       }, 2500);
     }
@@ -621,7 +652,7 @@
 
     // Authenticated API Fetch Helper
     async function webappApiFetch(url, options = {}) {
-      const headers = options.headers || {};
+      const headers = { ...(options.headers || {}) };
       const initDataHeader = tg?.initData ? `tma ${tg.initData}` : '';
       if (initDataHeader && !headers['Authorization']) {
         headers['Authorization'] = initDataHeader;
@@ -650,23 +681,43 @@
         if (token) queryParams.set('token', token);
 
         const res = await webappApiFetch(`/api/v1/webapp/user-data?${queryParams.toString()}`);
-        if (!res.ok) throw new Error('خطا در دریافت اطلاعات از سرور');
+        if (!res.ok) {
+          const errPayload = await res.json().catch(() => ({}));
+          throw new Error(errPayload.detail || errPayload.message || 'خطا در دریافت اطلاعات از سرور');
+        }
         appData = await res.json();
 
         renderApp();
       } catch (err) {
         console.error(err);
-        document.getElementById('loading-state').innerHTML = `
-          <div class="text-rose-400 text-xs p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20">
-            خطا در برقراری ارتباط با سامانه: ${err.message}
-          </div>
-        `;
+        const loadingEl = document.getElementById('loading-state');
+        loadingEl.textContent = '';
+        const errBox = document.createElement('div');
+        errBox.className = 'text-rose-400 text-xs p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20';
+        errBox.textContent = `خطا در برقراری ارتباط با سامانه: ${err?.message || 'خطای نامشخص'}`;
+        loadingEl.appendChild(errBox);
+      }
+    }
+
+    function renderAutoRenewButton(isEnabled) {
+      const btn = document.getElementById('btn-sub-autorenew');
+      if (!btn) return;
+      btn.dataset.enabled = isEnabled ? 'true' : 'false';
+      if (isEnabled) {
+        btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 whitespace-nowrap';
+        btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>روشن (فعال)</span>';
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-slate-800/90 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-slate-200 whitespace-nowrap';
+        btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-slate-500"></span><span>خاموش (غیرفعال)</span>';
       }
     }
 
     function renderApp() {
       document.getElementById('loading-state').classList.add('hidden');
-      document.getElementById('tab-services').classList.remove('hidden');
+      const anyTabVisible = Array.from(document.querySelectorAll('.tab-content')).some(el => !el.classList.contains('hidden'));
+      if (!anyTabVisible) {
+        document.getElementById('tab-services').classList.remove('hidden');
+      }
 
       // User Greeting & Wallet
       if (appData.user) {
@@ -688,19 +739,25 @@
         document.getElementById('no-sub-banner').classList.add('hidden');
         document.getElementById('active-sub-card').classList.remove('hidden');
 
+        // Respect ?sub_id=... query param (or preserve current selection) before falling back to subs[0]
+        const requestedSubId = new URLSearchParams(window.location.search).get('sub_id');
+        const matchedSub = (requestedSubId && subs.find(s => s.id === requestedSubId))
+          || (selectedSub && subs.find(s => s.id === selectedSub.id))
+          || subs[0];
+        selectedSub = matchedSub;
+
         // Multi-sub dropdown (only show if user has 2 or more active services)
         if (subs.length > 1) {
           const dropdown = document.getElementById('sub-select-dropdown');
           dropdown.innerHTML = subs.map((s, idx) => `
-            <option value="${s.id}">سرویس ${idx + 1}: ${s.client_email} (${s.remaining_gb} GB)</option>
+            <option value="${escapeHtml(s.id)}">سرویس ${idx + 1}: ${escapeHtml(s.client_email)} (${escapeHtml(s.remaining_gb)} GB)</option>
           `).join('');
+          dropdown.value = selectedSub.id;
           if (subSelector) subSelector.classList.remove('hidden');
         } else {
           if (subSelector) subSelector.classList.add('hidden');
         }
 
-        // Select first or requested sub
-        selectedSub = subs[0];
         renderSubCard(selectedSub);
       }
 
@@ -759,16 +816,26 @@
       }
 
       // Auto-Renew Toggle State
-      const autoRenewToggle = document.getElementById('toggle-sub-autorenew');
-      if (autoRenewToggle) {
-        autoRenewToggle.checked = Boolean(sub.auto_renew);
-      }
+      renderAutoRenewButton(Boolean(sub.auto_renew));
 
-      // 1-Click Import Links
-      const subUrl = sub.subscription_url;
-      document.getElementById('btn-import-v2rayng').href = `v2rayng://install-config?url=${encodeURIComponent(subUrl)}`;
-      document.getElementById('btn-import-streisand').href = `streisand://import/${encodeURIComponent(subUrl)}`;
-      document.getElementById('btn-import-hiddify').href = `hiddify://import/${encodeURIComponent(subUrl)}`;
+      // 1-Click Import Links (guarded against missing subscription_url)
+      const subUrl = sub.subscription_url || sub.direct_link || '';
+      const v2Btn = document.getElementById('btn-import-v2rayng');
+      const stBtn = document.getElementById('btn-import-streisand');
+      const hiBtn = document.getElementById('btn-import-hiddify');
+      if (subUrl) {
+        v2Btn.href = `v2rayng://install-config?url=${encodeURIComponent(subUrl)}`;
+        stBtn.href = `streisand://import/${encodeURIComponent(subUrl)}`;
+        hiBtn.href = `hiddify://import/${encodeURIComponent(subUrl)}`;
+        [v2Btn, stBtn, hiBtn].forEach(el => {
+          el.classList.remove('opacity-40', 'pointer-events-none');
+        });
+      } else {
+        [v2Btn, stBtn, hiBtn].forEach(el => {
+          el.href = '#';
+          el.classList.add('opacity-40', 'pointer-events-none');
+        });
+      }
     }
 
     function onSubDropdownChange(subId) {
@@ -795,38 +862,38 @@
         <div class="rounded-2xl glass-card p-4 border border-slate-800 hover:border-indigo-500/40 transition flex items-center justify-between gap-3">
           <div class="space-y-1">
             <div class="flex items-center gap-1.5">
-              <span class="font-bold text-xs text-white">${p.name}</span>
+              <span class="font-bold text-xs text-white">${escapeHtml(p.name)}</span>
               ${p.is_featured ? '<span class="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold">ویژه</span>' : ''}
-              ${p.discount_percent > 0 ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">⚡️ ${p.discount_percent}٪ صاعقه‌ای</span>` : ''}
+              ${p.discount_percent > 0 ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">⚡️ ${escapeHtml(p.discount_percent)}٪ صاعقه‌ای</span>` : ''}
             </div>
             <div class="text-[11px] text-slate-400">
-              📊 ${p.traffic_gb} گیگابایت | ⏳ ${p.duration_days} روز اعتبار
+              📊 ${escapeHtml(p.traffic_gb)} گیگابایت | ⏳ ${escapeHtml(p.duration_days)} روز اعتبار
             </div>
             <div class="pt-0.5">
               ${p.discount_percent > 0 ? `
                 <div class="flex items-center gap-1.5">
-                  <span class="text-xs font-mono font-bold text-amber-400">${formatToman(p.final_price_toman)}</span>
-                  <del class="text-[10px] text-slate-500 font-mono">${formatToman(p.price_toman)}</del>
+                  <span class="text-xs font-mono font-bold text-amber-400">${escapeHtml(formatToman(p.final_price_toman))}</span>
+                  <del class="text-[10px] text-slate-500 font-mono">${escapeHtml(formatToman(p.price_toman))}</del>
                 </div>
               ` : `
                 <div class="text-xs font-mono font-bold text-emerald-400">
-                  ${formatToman(p.price_toman)}
+                  ${escapeHtml(formatToman(p.price_toman))}
                 </div>
               `}
             </div>
           </div>
           ${hasSubs ? `
             <div class="flex items-center gap-1.5">
-              <button onclick="pickProductForRenew('${p.id}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-indigo-600/20 whitespace-nowrap">
+              <button type="button" data-product-id="${escapeHtml(p.id)}" onclick="pickProductForRenew(this.dataset.productId)" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-indigo-600/20 whitespace-nowrap">
                 تمدید
               </button>
-              <button onclick="buyProductDirectly('${p.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-emerald-600/20 whitespace-nowrap flex items-center gap-1">
+              <button type="button" data-product-id="${escapeHtml(p.id)}" onclick="buyProductDirectly(this.dataset.productId, this)" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-emerald-600/20 whitespace-nowrap flex items-center gap-1">
                 <span>🛒</span>
                 <span>خرید جدید</span>
               </button>
             </div>
           ` : `
-            <button onclick="buyProductDirectly('${p.id}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-emerald-600/20 whitespace-nowrap flex items-center gap-1">
+            <button type="button" data-product-id="${escapeHtml(p.id)}" onclick="buyProductDirectly(this.dataset.productId, this)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-emerald-600/20 whitespace-nowrap flex items-center gap-1">
               <span>🛒</span>
               <span>خرید اشتراک</span>
             </button>
@@ -837,17 +904,17 @@
       renewList.innerHTML = products.map((p, idx) => `
         <label class="flex items-center justify-between p-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 cursor-pointer transition">
           <div class="flex items-center gap-2">
-            <input type="radio" name="renew_prod" value="${p.id}" ${idx === 0 ? 'checked' : ''} onchange="selectedRenewProduct = '${p.id}'" class="accent-indigo-500">
+            <input type="radio" name="renew_prod" value="${escapeHtml(p.id)}" ${idx === 0 ? 'checked' : ''} onchange="selectedRenewProduct = this.value" class="accent-indigo-500">
             <div>
-              <div class="font-bold text-xs text-white">${p.name}</div>
-              <div class="text-[10px] text-slate-400">${p.traffic_gb}GB - ${p.duration_days} روز</div>
+              <div class="font-bold text-xs text-white">${escapeHtml(p.name)}</div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(p.traffic_gb)}GB - ${escapeHtml(p.duration_days)} روز</div>
             </div>
           </div>
           <div class="text-xs font-mono font-bold text-emerald-400">
             ${p.discount_percent > 0 ? `
-              <span class="text-amber-400">${formatToman(p.final_price_toman)}</span>
-              <del class="text-[9px] text-slate-500 mr-1">${formatToman(p.price_toman)}</del>
-            ` : formatToman(p.price_toman)}
+              <span class="text-amber-400">${escapeHtml(formatToman(p.final_price_toman))}</span>
+              <del class="text-[9px] text-slate-500 mr-1">${escapeHtml(formatToman(p.price_toman))}</del>
+            ` : escapeHtml(formatToman(p.price_toman))}
           </div>
         </label>
       `).join('');
@@ -896,37 +963,46 @@
 
     // Auto-Renew Toggle Activation
     async function toggleCurrentSubAutoRenew() {
-      if (!selectedSub) return;
-      const toggle = document.getElementById('toggle-sub-autorenew');
-      const prevVal = !toggle.checked;
+      if (!selectedSub || isTogglingAutoRenew) return;
+      const btn = document.getElementById('btn-sub-autorenew');
+      const prevVal = Boolean(selectedSub.auto_renew);
+      isTogglingAutoRenew = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i><span>در حال بروزرسانی...</span>';
+      }
       try {
         const urlParams = new URLSearchParams(window.location.search);
         const tgId = urlParams.get('tg_id') || tg?.initDataUnsafe?.user?.id;
-        const res = await fetch('/api/v1/webapp/auto-renew/toggle', {
+        const res = await webappApiFetch('/api/v1/webapp/auto-renew/toggle', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             subscription_id: selectedSub.id,
-            telegram_id: tgId ? parseInt(tgId) : null,
+            telegram_id: tgId ? parseInt(tgId, 10) : null,
             user_id: appData?.user?.id || null,
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) {
-          toggle.checked = prevVal;
+          renderAutoRenewButton(prevVal);
           showToast(data.detail || data.message || 'خطا در تغییر وضعیت تمدید خودکار', 'error');
         } else {
-          selectedSub.auto_renew = data.auto_renew;
-          showToast(data.message, 'success');
+          selectedSub.auto_renew = Boolean(data.auto_renew);
+          renderAutoRenewButton(selectedSub.auto_renew);
+          showToast(data.message || 'وضعیت تمدید خودکار بروزرسانی شد', 'success');
         }
       } catch (err) {
-        toggle.checked = prevVal;
+        renderAutoRenewButton(prevVal);
         showToast('خطا در ارتباط با سرور', 'error');
+      } finally {
+        isTogglingAutoRenew = false;
+        if (btn) btn.disabled = false;
       }
     }
 
     // Emergency Grace Period Activation
     async function triggerEmergencyGrace() {
+      if (isActivatingGrace) return;
       if (!selectedSub) {
         showToast('سرویس فعالی انتخاب نشده است.', '⚠️');
         return;
@@ -934,17 +1010,23 @@
       if (!confirm('آیا مایل به فعال‌سازی اتصال اضطراری ۲۴ ساعته (۱ گیگابایت امانی به ارزش ۳,۰۰۰ تومان) هستید؟')) {
         return;
       }
+      const btn = document.getElementById('btn-emergency-grace');
+      const origHtml = btn ? btn.innerHTML : '';
+      isActivatingGrace = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i><span>در حال فعال‌سازی...</span>';
+      }
       try {
         const tgId = tg?.initDataUnsafe?.user?.id || new URLSearchParams(window.location.search).get('tg_id');
-        const res = await fetch('/api/v1/webapp/emergency-grace', {
+        const res = await webappApiFetch('/api/v1/webapp/emergency-grace', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             subscription_id: selectedSub.id,
             telegram_id: tgId ? Number(tgId) : null
           })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) {
           throw new Error(data.detail || data.message || 'خطا در فعال‌سازی اتصال اضطراری');
         }
@@ -953,7 +1035,13 @@
           window.location.reload();
         }, 1500);
       } catch (err) {
-        showToast(err.message, '⚠️');
+        showToast(err.message || 'خطا در فعال‌سازی اتصال اضطراری', '⚠️');
+      } finally {
+        isActivatingGrace = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
       }
     }
 
@@ -1040,11 +1128,13 @@
     function pickProductForRenew(prodId) {
       selectedRenewProduct = prodId;
       openRenewModal();
-      const radio = document.querySelector(`input[name="renew_prod"][value="${prodId}"]`);
-      if (radio) radio.checked = true;
+      document.querySelectorAll('input[name="renew_prod"]').forEach(r => {
+        r.checked = (r.value === prodId);
+      });
     }
 
-    async function buyProductDirectly(prodId) {
+    async function buyProductDirectly(prodId, triggerBtn = null) {
+      if (isBuyingProduct) return;
       const prod = (appData.products || []).find(p => p.id === prodId);
       if (!prod) return;
       const price = prod.final_price_toman || prod.price_toman;
@@ -1062,6 +1152,13 @@
         return;
       }
 
+      isBuyingProduct = true;
+      const origHtml = triggerBtn ? triggerBtn.innerHTML : '';
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i><span>در حال خرید...</span>';
+      }
+
       try {
         const res = await webappApiFetch('/api/v1/webapp/purchase', {
           method: 'POST',
@@ -1070,16 +1167,22 @@
             telegram_id: appData.user?.telegram_id || null,
           }),
         });
-        const data = await res.json();
-        if (data.success) {
-          showToast('سرویس جدید شما با موفقیت ایجاد و فعال شد! 🎉');
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+          showToast(data.message || 'سرویس جدید شما با موفقیت ایجاد و فعال شد! 🎉', 'success');
           await initApp();
           switchTab('tab-services');
         } else {
-          showToast(data.message || 'خطا در خرید اشتراک', 'error');
+          showToast(data.detail || data.message || 'خطا در خرید اشتراک', 'error');
         }
       } catch (err) {
         showToast('خطا در برقراری ارتباط با سرور: ' + err.message, 'error');
+      } finally {
+        isBuyingProduct = false;
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+          triggerBtn.innerHTML = origHtml;
+        }
       }
     }
 
@@ -1102,14 +1205,14 @@
           })
         });
 
-        const data = await res.json();
-        if (data.success) {
-          showToast('سرویس با موفقیت تمدید/ارتقا یافت! 🎉');
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+          showToast(data.message || 'سرویس با موفقیت تمدید/ارتقا یافت! 🎉', 'success');
           closeRenewModal();
           await initApp(); // Refresh
         } else {
           alertBox.className = 'text-xs p-3 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300';
-          alertBox.innerText = data.message || 'خطا در تمدید';
+          alertBox.textContent = data.detail || data.message || 'خطا در تمدید';
           alertBox.classList.remove('hidden');
           if (data.needs_topup) {
             setTimeout(() => {
@@ -1120,7 +1223,7 @@
         }
       } catch (err) {
         alertBox.className = 'text-xs p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300';
-        alertBox.innerText = 'خطای اتصال به سرور: ' + err.message;
+        alertBox.textContent = 'خطای اتصال به سرور: ' + err.message;
         alertBox.classList.remove('hidden');
       } finally {
         btn.disabled = false;
@@ -1134,7 +1237,7 @@
       if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openTelegramLink) {
         window.Telegram.WebApp.openTelegramLink(tgLink);
       } else {
-        window.open(tgLink, '_blank');
+        window.open(tgLink, '_blank', 'noopener,noreferrer');
       }
     }
 
@@ -1149,8 +1252,14 @@
     async function loadWebAppWheel() {
       try {
         const tgId = appData?.user?.telegram_id || (tg?.initDataUnsafe?.user?.id || '');
-        const res = await fetch(`/api/v1/webapp/lucky-wheel?tg_id=${tgId}`);
-        const data = await res.json();
+        const wheelUrl = tgId ? `/api/v1/webapp/lucky-wheel?tg_id=${encodeURIComponent(tgId)}` : '/api/v1/webapp/lucky-wheel';
+        const res = await webappApiFetch(wheelUrl);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const detailMsg = Array.isArray(data.detail) ? data.detail.map(e => e.msg || '').join(', ') : data.detail;
+          showToast(detailMsg || data.message || 'خطا در بارگذاری گردونه شانس', 'error');
+          return;
+        }
         wheelPrizes = data.prizes || [];
         drawWheelCanvas(wheelPrizes);
 
@@ -1246,18 +1355,17 @@
       btn.innerHTML = '<span>در حال چرخش...</span>';
 
       try {
-        const res = await fetch('/api/v1/webapp/lucky-wheel/spin', {
+        const res = await webappApiFetch('/api/v1/webapp/lucky-wheel/spin', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             telegram_id: tgId,
             user_id: appData?.user?.id || null
           })
         });
-        const data = await res.json();
-        if (!data.success) {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
           alertBox.className = 'p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold';
-          alertBox.innerText = data.message || 'خطا در چرخش گردونه';
+          alertBox.textContent = data.detail || data.message || 'خطا در چرخش گردونه';
           alertBox.classList.remove('hidden');
           btn.disabled = false;
           btn.innerHTML = '<span class="text-base">🎲</span> <span>چرخاندن گردونه شانس</span>';
@@ -1266,11 +1374,11 @@
 
         // Animate canvas
         isSpinning = true;
-        const winningPrize = data.prize;
+        const winningPrize = data.prize || { id: null, type: 'empty' };
         let winIndex = wheelPrizes.findIndex(p => p.id === winningPrize.id);
         if (winIndex === -1) winIndex = 0;
 
-        const numSlices = wheelPrizes.length;
+        const numSlices = wheelPrizes.length || 1;
         const sliceAngle = (2 * Math.PI) / numSlices;
         const targetSliceCenter = (winIndex * sliceAngle) + (sliceAngle / 2);
         const desiredFinalAngle = (1.5 * Math.PI) - targetSliceCenter;
@@ -1296,11 +1404,9 @@
             alertBox.className = winningPrize.type === 'empty'
               ? 'p-3.5 rounded-2xl bg-slate-900 border border-slate-700 text-slate-300 text-xs font-bold'
               : 'p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold shadow-lg';
-            alertBox.innerHTML = `
-              <div class="text-xs">🎉 ${data.message}</div>
-            `;
+            alertBox.textContent = `🎉 ${data.message || ''}`;
             alertBox.classList.remove('hidden');
-            showToast(data.message, '🎁');
+            showToast(data.message || 'جایزه شما ثبت شد', '🎁');
             if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
             initApp();
             startWheelCooldownTimer(24 * 3600);
@@ -1311,7 +1417,7 @@
 
       } catch (err) {
         alertBox.className = 'p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold';
-        alertBox.innerText = 'خطای اتصال: ' + err.message;
+        alertBox.textContent = 'خطای اتصال: ' + err.message;
         alertBox.classList.remove('hidden');
         btn.disabled = false;
         btn.innerHTML = '<span class="text-base">🎲</span> <span>چرخاندن گردونه شانس</span>';
@@ -1332,7 +1438,7 @@
         return;
       }
       select.innerHTML = prods.map(p => `
-        <option value="${p.id}">${p.name} (${p.traffic_gb}GB - ${p.duration_days} روز) — ${formatToman(p.price_toman)}</option>
+        <option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.traffic_gb)}GB - ${escapeHtml(p.duration_days)} روز) — ${escapeHtml(formatToman(p.price_toman))}</option>
       `).join('');
 
       const senderInput = document.getElementById('gift-sender-input');
@@ -1357,9 +1463,8 @@
 
       try {
         const tgId = appData?.user?.telegram_id || (tg?.initDataUnsafe?.user?.id || null);
-        const res = await fetch('/api/v1/webapp/gift-card/create', {
+        const res = await webappApiFetch('/api/v1/webapp/gift-card/create', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             product_id: prodId,
             sender_name: sender,
@@ -1368,27 +1473,27 @@
             user_id: appData?.user?.id || null
           })
         });
-        const data = await res.json();
-        if (!data.success) {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
           if (data.needs_topup) {
-            showToast(data.message, '⚠️');
+            showToast(data.detail || data.message || 'موجودی کافی نیست', '⚠️');
             setTimeout(() => switchTab('tab-wallet'), 1500);
           } else {
-            showToast(data.detail || data.message || 'خطا در خرید هدیه', '❌');
+            showToast(data.detail || data.message || 'خطا در خرید هدیه', 'error');
           }
           return;
         }
 
-        lastGeneratedGiftLink = data.deep_link;
-        document.getElementById('gift-card-code-badge').innerText = data.code;
-        document.getElementById('gift-card-preview-text').innerText = data.share_text;
-        document.getElementById('btn-share-gift-tg').href = `https://t.me/share/url?url=${encodeURIComponent(data.deep_link)}&text=${encodeURIComponent(data.product_name)}`;
+        lastGeneratedGiftLink = data.deep_link || '';
+        document.getElementById('gift-card-code-badge').innerText = data.code || '';
+        document.getElementById('gift-card-preview-text').innerText = data.share_text || '';
+        document.getElementById('btn-share-gift-tg').href = `https://t.me/share/url?url=${encodeURIComponent(lastGeneratedGiftLink)}&text=${encodeURIComponent(data.product_name || '')}`;
         document.getElementById('gift-card-result-box').classList.remove('hidden');
 
-        showToast('کارت هدیه با موفقیت صادر شد! 🎉');
+        showToast('کارت هدیه با موفقیت صادر شد! 🎉', 'success');
         initApp();
       } catch (err) {
-        showToast('خطا در برقراری ارتباط: ' + err.message, '❌');
+        showToast('خطا در برقراری ارتباط: ' + err.message, 'error');
       } finally {
         btn.disabled = false;
         btn.innerHTML = '<i class="bi bi-gift-fill text-sm"></i> <span>خرید و صدور کارت هدیه (از کیف پول)</span>';
@@ -1397,9 +1502,22 @@
 
     function copyGiftLink() {
       if (!lastGeneratedGiftLink) return;
-      navigator.clipboard.writeText(lastGeneratedGiftLink).then(() => {
-        showToast('لینک کارت هدیه کپی شد!');
-      });
+      const fallbackCopy = () => {
+        const input = document.createElement('input');
+        input.value = lastGeneratedGiftLink;
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+        showToast('لینک کارت هدیه کپی شد!', 'success');
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(lastGeneratedGiftLink).then(() => {
+          showToast('لینک کارت هدیه کپی شد!', 'success');
+        }).catch(fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
     }
 
     async function submitRedeemGiftCard() {
@@ -1418,31 +1536,30 @@
 
       try {
         const tgId = appData?.user?.telegram_id || (tg?.initDataUnsafe?.user?.id || null);
-        const res = await fetch('/api/v1/webapp/gift-card/redeem', {
+        const res = await webappApiFetch('/api/v1/webapp/gift-card/redeem', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             code: code,
             telegram_id: tgId,
             user_id: appData?.user?.id || null
           })
         });
-        const data = await res.json();
-        if (data.success) {
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
           alertBox.className = 'p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold';
-          alertBox.innerText = data.message || 'کارت هدیه با موفقیت فعال شد!';
+          alertBox.textContent = data.message || 'کارت هدیه با موفقیت فعال شد!';
           alertBox.classList.remove('hidden');
-          showToast('کارت هدیه با موفقیت فعال شد! 🎉');
+          showToast('کارت هدیه با موفقیت فعال شد! 🎉', 'success');
           document.getElementById('redeem-code-input').value = '';
           initApp();
         } else {
           alertBox.className = 'p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold';
-          alertBox.innerText = data.message || 'کد وارد شده نامعتبر یا استفاده شده است.';
+          alertBox.textContent = data.detail || data.message || 'کد وارد شده نامعتبر یا استفاده شده است.';
           alertBox.classList.remove('hidden');
         }
       } catch (err) {
         alertBox.className = 'p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold';
-        alertBox.innerText = 'خطای اتصال: ' + err.message;
+        alertBox.textContent = 'خطای اتصال: ' + err.message;
         alertBox.classList.remove('hidden');
       } finally {
         btn.disabled = false;

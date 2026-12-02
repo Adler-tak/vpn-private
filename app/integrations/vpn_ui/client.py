@@ -225,7 +225,9 @@ class VpnUIClient(ThreeXUIClient):
                     peers = []
                 peers.append(spec)
                 settings["peers"] = peers
-                update_payload = {"id": inbound_id, "settings": json.dumps(settings)}
+                update_payload = dict(inbound)
+                update_payload["id"] = inbound_id
+                update_payload["settings"] = json.dumps(settings)
                 return await self._request("POST", f"/panel/api/inbounds/update/{inbound_id}", json_data=update_payload)
 
     async def update_wireguard_client(

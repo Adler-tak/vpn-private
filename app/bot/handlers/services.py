@@ -125,6 +125,14 @@ async def list_user_services(message: Message, db_user: User, db_session: AsyncS
         )
 
 
+@router.callback_query(F.data == "my_services_menu")
+async def handle_my_services_menu_callback(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
+    """Handle inline button callback to list customer's subscriptions."""
+    await callback.answer()
+    if callback.message:
+        await list_user_services(callback.message, db_user, db_session)
+
+
 @router.callback_query(F.data.startswith("sub_qr"))
 async def send_sub_qr(callback: CallbackQuery, db_session: AsyncSession, db_user: Optional[User] = None):
     parts = callback.data.split(":", 1)
@@ -139,7 +147,7 @@ async def send_sub_qr(callback: CallbackQuery, db_session: AsyncSession, db_user
     sub = await db_session.get(Subscription, sub_id)
     if not sub:
         return await callback.answer("سرویس یافت نشد یا غیرفعال شده است.", show_alert=True)
-    if db_user and sub.user_id != db_user.id and getattr(db_user, "role", None) != UserRole.ADMIN:
+    if db_user and sub.user_id != db_user.id and getattr(db_user, "role", None) not in (UserRole.ADMIN, UserRole.SUPER_ADMIN):
         return await callback.answer("دسترسی به این سرویس غیرمجاز است.", show_alert=True)
 
     sub_service = SubscriptionService(db_session)
@@ -225,7 +233,7 @@ async def send_sub_conf(callback: CallbackQuery, db_session: AsyncSession, db_us
     sub = await db_session.get(Subscription, sub_id)
     if not sub:
         return await callback.answer("سرویس یافت نشد یا غیرفعال شده است.", show_alert=True)
-    if db_user and sub.user_id != db_user.id and getattr(db_user, "role", None) != UserRole.ADMIN:
+    if db_user and sub.user_id != db_user.id and getattr(db_user, "role", None) not in (UserRole.ADMIN, UserRole.SUPER_ADMIN):
         return await callback.answer("دسترسی به این سرویس غیرمجاز است.", show_alert=True)
 
     sub_service = SubscriptionService(db_session)
@@ -626,7 +634,6 @@ async def handle_sub_renew_wallet(
             order_id=None,
             user_id=db_user.id,
             amount_irr=price_irr,
-            amount_toman=price_toman,
             provider=PaymentMethod.WALLET,
             status=PaymentStatus.PAID,
             paid_at=datetime.now(timezone.utc),
@@ -657,6 +664,7 @@ async def handle_sub_renew_wallet(
         await callback.message.edit_text(msg, parse_mode="HTML")
         await callback.answer("✅ سرویس با موفقیت تمدید شد!", show_alert=True)
     except Exception as e:
+        await db_session.rollback()
         logger.error(f"Error during wallet renewal for sub {sub.id}: {e}", exc_info=True)
         await callback.answer(f"خطا در تمدید: {e}", show_alert=True)
 
@@ -761,8 +769,10 @@ async def handle_sub_renew_receipt_upload(
     if payment_id_str:
         try:
             payment = await db_session.get(Payment, uuid.UUID(payment_id_str))
+            if payment and (payment.user_id != db_user.id or payment.status != PaymentStatus.PENDING):
+                payment = None
         except Exception:
-            pass
+            payment = None
 
     if not payment:
         pay_res = await db_session.execute(
@@ -794,7 +804,10 @@ async def handle_sub_renew_receipt_upload(
         file_id = doc.file_id
     elif message.text:
         is_text_txid = True
-        file_id = f"TXID:{message.text.strip()}"
+        txid_text = (message.text or "").strip()
+        if not txid_text:
+            return await message.answer("⚠️ لطفاً تصویر فیش یا کد رهگیری را ارسال نمایید.")
+        file_id = f"TXID:{txid_text}"
     else:
         return await message.answer("⚠️ لطفاً تصویر فیش یا کد رهگیری را ارسال نمایید.")
 
@@ -852,7 +865,7 @@ async def handle_sub_renew_receipt_upload(
         f"🔖 <b>کد پیگیری:</b> <code>{payment.tracking_code}</code>\n"
     )
     if is_text_txid:
-        admin_caption += f"🔗 <b>کد رهگیری / TXID:</b>\n<code>{html.escape(message.text.strip())}</code>\n"
+        admin_caption += f"🔗 <b>کد رهگیری / TXID:</b>\n<code>{html.escape((message.text or '').strip())}</code>\n"
 
     approval_kb = get_admin_payment_approval_keyboard(str(payment.id))
     await notify_all_admins(
@@ -1064,13 +1077,22 @@ async def open_reseller_panel(message: Message, db_user: User, db_session: Async
 
 
 @router.callback_query(F.data == "reseller_start_buy")
-async def reseller_start_buy(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
+async def reseller_start_buy(callback: CallbackQuery, state: FSMContext, db_user: User, db_session: AsyncSession):
+    if db_user.role not in (UserRole.RESELLER, UserRole.ADMIN, UserRole.SUPER_ADMIN):
+        return await callback.answer("⛔️ این بخش مخصوص همکاران و نمایندگان فروش است.", show_alert=True)
     from app.database.models.product import Product
     from app.bot.keyboards.inline import get_products_keyboard
+    from app.bot.states.customer import PurchaseOrderState
+
     products_res = await db_session.execute(
         select(Product).where(Product.is_active.is_(True)).order_by(Product.sort_order.asc())
     )
     products = list(products_res.scalars().all())
+    if not products:
+        return await callback.answer("⚠️ در حال حاضر هیچ پلن فعالی وجود ندارد.", show_alert=True)
+
+    await state.clear()
+    await state.set_state(PurchaseOrderState.selecting_product)
     await callback.message.answer(
         "🛒 <b>لطفاً پلن مورد نظر برای مشتری خود را انتخاب فرمایید (تخفیف نمایندگی در فاکتور اعمال خواهد شد):</b>",
         reply_markup=get_products_keyboard(products),

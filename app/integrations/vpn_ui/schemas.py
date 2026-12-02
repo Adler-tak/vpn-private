@@ -3,6 +3,13 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+def _ensure_single_line(v: Optional[str]) -> Optional[str]:
+    """Reject CR/LF characters in single-line VPN configuration fields to prevent directive injection."""
+    if v is not None and ("\r" in v or "\n" in v):
+        raise ValueError("Configuration field must not contain CR/LF newline characters.")
+    return v
+
+
 class AmneziaWGParams(BaseModel):
     """AmneziaWG (AWG) header obfuscation and junk packet parameters."""
     Jc: int = Field(default=4, ge=1, le=128, description="Junk packet count")
@@ -58,6 +65,11 @@ class WireGuardInterface(BaseModel):
     mtu: Optional[int] = Field(default=1420, ge=576, le=65535, description="Maximum Transmission Unit")
     listen_port: Optional[int] = Field(default=None, ge=1, le=65535, description="Optional local listening port")
 
+    @field_validator("private_key", "address", "dns")
+    @classmethod
+    def validate_single_line_fields(cls, v: Optional[str]) -> Optional[str]:
+        return _ensure_single_line(v)
+
 
 class AmneziaWGInterface(WireGuardInterface):
     """AmneziaWG client interface configuration with obfuscation parameters."""
@@ -97,6 +109,11 @@ class WireGuardPeer(BaseModel):
     allowed_ips: str = Field(default="0.0.0.0/0, ::/0", description="Routable CIDR ranges")
     preshared_key: Optional[str] = Field(default=None, description="Optional base64 preshared key")
     persistent_keepalive: Optional[int] = Field(default=25, ge=0, le=65535, description="Keepalive interval in seconds")
+
+    @field_validator("public_key", "endpoint", "allowed_ips", "preshared_key")
+    @classmethod
+    def validate_single_line_fields(cls, v: Optional[str]) -> Optional[str]:
+        return _ensure_single_line(v)
 
 
 class WireGuardClientConfig(BaseModel):
@@ -188,6 +205,11 @@ class OpenVPNProfile(BaseModel):
     raw_ovpn: Optional[str] = Field(default=None, description="Raw .ovpn content if pre-generated")
     custom_options: List[str] = Field(default_factory=list, description="Extra OpenVPN directive lines")
 
+    @field_validator("name", "server_host", "proto", "dev", "username", "password", "cipher", "auth")
+    @classmethod
+    def validate_single_line_fields(cls, v: Optional[str]) -> Optional[str]:
+        return _ensure_single_line(v)
+
     @field_validator("proto")
     @classmethod
     def validate_proto(cls, v: str) -> str:
@@ -211,10 +233,12 @@ class OpenVPNProfile(BaseModel):
             "up", "down", "client-connect", "client-disconnect",
             "route-up", "route-pre-down", "auth-user-pass-verify",
             "ipchange", "tls-verify", "plugin", "script-security",
-            "management",
+            "management", "learn-address", "tls-crypt-v2-verify",
+            "askpass", "setenv", "cd", "chroot",
         }
         for opt in v:
-            first_token = opt.strip().split()[0].lower() if opt.strip() else ""
+            _ensure_single_line(opt)
+            first_token = opt.strip().split()[0].lstrip("-").lower() if opt.strip() else ""
             if first_token in DANGEROUS:
                 raise ValueError(f"Security violation: unsafe directive '{first_token}' not permitted in custom_options.")
         return v

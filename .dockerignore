@@ -1,6 +1,9 @@
-# Environment files
+# Environment & secret files
 .env
 .env.*
+*.pem
+*.key
+data/system_settings.json
 
 # SQLite, databases & database backups
 vpn_private.db*

@@ -1,11 +1,14 @@
 """Payment webhook and callback routes for Zarinpal, SEP (Saman), and IDPay."""
+from decimal import Decimal, InvalidOperation
+import html
 import logging
 import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, Request, Form
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import settings
 from app.database.session import get_db
 from app.database.models.payment import Payment, PaymentGateway
 from app.database.models.user import User
@@ -22,6 +25,26 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _esc(val: object) -> str:
+    """Safely escape any dynamic value for HTML interpolation."""
+    return html.escape(str(val if val is not None else ""), quote=True)
+
+
+async def _is_reference_used(db: AsyncSession, reference_id: str, exclude_payment_id: uuid.UUID) -> bool:
+    """Return True if another PAID payment has already claimed this gateway reference ID."""
+    ref = str(reference_id or "").strip()
+    if not ref:
+        return False
+    res = await db.execute(
+        select(Payment.id).where(
+            Payment.status == PaymentStatus.PAID,
+            Payment.reference_id == ref,
+            Payment.id != exclude_payment_id,
+        )
+    )
+    return res.scalar_one_or_none() is not None
+
+
 def _get_bot_return_link() -> str:
     try:
         from app.services.settings_service import get_effective_bot_username_sync
@@ -35,6 +58,7 @@ def _get_bot_return_link() -> str:
 
 async def _handle_payment_success_notification(db: AsyncSession, payment: Payment, subscription, ref_id: str, provider_name: str):
     """Notify user via Telegram Bot about approved subscription or wallet credit."""
+    bot = None
     try:
         user = await db.get(User, payment.user_id)
         if not user or not user.telegram_id:
@@ -64,9 +88,14 @@ async def _handle_payment_success_notification(db: AsyncSession, payment: Paymen
                 f"اکنون می‌توانید از موجودی کیف پول خود جهت خرید و تمدید اشتراک استفاده فرمایید."
             )
         await bot.send_message(chat_id=user.telegram_id, text=msg, parse_mode="HTML")
-        await bot.session.close()
     except Exception as e:
         logger.error(f"Failed to send confirmation telegram message: {e}")
+    finally:
+        if bot is not None:
+            try:
+                await bot.session.close()
+            except Exception:
+                pass
 
 
 # =========================================================================
@@ -106,7 +135,7 @@ async def zarinpal_callback(
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>پرداخت توسط کاربر لغو شد یا ناموفق بود.</h2>"
-            f"<p><a href='{_get_bot_return_link()}'>بازگشت به ربات</a></p>"
+            f"<p><a href='{_esc(_get_bot_return_link())}'>بازگشت به ربات</a></p>"
             "</body></html>"
         )
 
@@ -132,7 +161,7 @@ async def zarinpal_callback(
         return HTMLResponse(
             f"<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             f"<h2 style='color:red;'>تایید پرداخت زرین‌پال با خطا مواجه شد:</h2>"
-            f"<p>{verify_res.error_message}</p>"
+            f"<p>{_esc(verify_res.error_message)}</p>"
             f"</body></html>"
         )
 
@@ -141,6 +170,7 @@ async def zarinpal_callback(
         payment_id=payment.id,
         reference_id=verify_res.reference_id,
         admin_notes="Zarinpal Online Verification",
+        gateway_verified=True,
     )
     await db.commit()
 
@@ -151,7 +181,7 @@ async def zarinpal_callback(
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
         "<h2 style='color:green;'>✅ پرداخت با موفقیت انجام شد و سرویس شما فعال گردید!</h2>"
-        f"<p>شماره تراکنش: <b>{verify_res.reference_id}</b></p>"
+        f"<p>شماره تراکنش: <b>{_esc(verify_res.reference_id)}</b></p>"
         "<p>اطلاعات کانفیگ به ربات تلگرام شما ارسال شد. لطفاً به تلگرام بازگردید.</p>"
         "</body></html>"
     )
@@ -197,7 +227,7 @@ async def sep_pay_redirect(payment_id: uuid.UUID, db: AsyncSession = Depends(get
         <h3>در حال اتصال امن به درگاه سامان شاپرک...</h3>
         <p>لطفاً چند لحظه شکیبا باشید.</p>
         <form id="sepForm" method="post" action="https://sep.shaparak.ir/OnlinePG/OnlinePG">
-            <input type="hidden" name="Token" value="{token}">
+            <input type="hidden" name="Token" value="{_esc(token)}">
             <input type="hidden" name="GetMethod" value="true">
             <noscript><button type="submit" style="padding:10px 20px; background:#2563eb; color:white; border:none; border-radius:8px; cursor:pointer;">انتقال به درگاه سامان</button></noscript>
         </form>
@@ -224,7 +254,6 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
     ref_num = str(params.get("RefNum") or "").strip()
     state = str(params.get("State") or "").upper()
     status = str(params.get("Status") or "")
-    terminal_id = str(params.get("TerminalId") or "").strip()
 
     if not res_num:
         return HTMLResponse(
@@ -242,7 +271,7 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
     if not payment:
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
-            f"<h2 style='color:red;'>پرداخت با شناسه {res_num} یافت نشد.</h2>"
+            f"<h2 style='color:red;'>پرداخت با شناسه {_esc(res_num)} یافت نشد.</h2>"
             "</body></html>",
             status_code=404,
         )
@@ -262,18 +291,38 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>پرداخت در درگاه سامان لغو شد یا ناموفق بود.</h2>"
-            f"<p><a href='{_get_bot_return_link()}'>بازگشت به ربات</a></p>"
+            f"<p><a href='{_esc(_get_bot_return_link())}'>بازگشت به ربات</a></p>"
             "</body></html>"
         )
 
-    term_id = terminal_id
+    # Reject replay of an already-used SEP RefNum
+    if await _is_reference_used(db, ref_num, payment.id):
+        return HTMLResponse(
+            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+            "<h2 style='color:red;'>خطا: این شماره مرجع (RefNum) قبلاً برای تراکنش دیگری ثبت شده است.</h2>"
+            "</body></html>",
+            status_code=400,
+        )
+
+    # NEVER trust caller-supplied TerminalId; resolve strictly from DB gateway config or server settings
+    term_id = ""
     merchant_id = ""
     if payment.gateway_id:
         gw = await db.get(PaymentGateway, payment.gateway_id)
         if gw:
             cfg = gw.config_dict
-            term_id = cfg.get("terminal_id") or term_id
-            merchant_id = cfg.get("merchant_id", "")
+            term_id = str(cfg.get("terminal_id") or "").strip()
+            merchant_id = str(cfg.get("merchant_id") or "").strip()
+    if not term_id:
+        term_id = str(getattr(settings, "SEP_TERMINAL_ID", "") or "").strip()
+
+    if not term_id:
+        return HTMLResponse(
+            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+            "<h2 style='color:red;'>خطا: پیکربندی ترمینال درگاه سامان در سرور یافت نشد.</h2>"
+            "</body></html>",
+            status_code=500,
+        )
 
     gateway = SEPGateway(terminal_id=term_id, merchant_id=merchant_id)
     verify_res = await gateway.verify_payment(
@@ -288,26 +337,36 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
         return HTMLResponse(
             f"<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             f"<h2 style='color:red;'>تایید پرداخت درگاه سامان با خطا مواجه شد:</h2>"
-            f"<p>{verify_res.error_message}</p>"
+            f"<p>{_esc(verify_res.error_message)}</p>"
             f"</body></html>"
+        )
+
+    final_ref = verify_res.reference_id or ref_num
+    if await _is_reference_used(db, final_ref, payment.id):
+        return HTMLResponse(
+            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+            "<h2 style='color:red;'>خطا: این شماره مرجع قبلاً استفاده شده است.</h2>"
+            "</body></html>",
+            status_code=400,
         )
 
     order_service = OrderService(db)
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
-        reference_id=verify_res.reference_id or ref_num,
+        reference_id=final_ref,
         admin_notes="SEP Saman Online Verification",
+        gateway_verified=True,
     )
     await db.commit()
 
     await _handle_payment_success_notification(
-        db, payment, subscription, verify_res.reference_id or ref_num, "سامان (SEP)"
+        db, payment, subscription, final_ref, "سامان (SEP)"
     )
 
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
         "<h2 style='color:green;'>✅ پرداخت با موفقیت از طریق درگاه سامان انجام شد و سرویس شما فعال گردید!</h2>"
-        f"<p>شماره مرجع بانکی (RefNum): <b>{verify_res.reference_id or ref_num}</b></p>"
+        f"<p>شماره مرجع بانکی (RefNum): <b>{_esc(final_ref)}</b></p>"
         "<p>اطلاعات اتصال به ربات تلگرام شما ارسال شد. لطفاً به تلگرام بازگردید.</p>"
         "</body></html>"
     )
@@ -342,16 +401,21 @@ async def idpay_callback(request: Request, db: AsyncSession = Depends(get_db)):
             status_code=400,
         )
 
-    query = select(Payment).where(
-        (Payment.tracking_code == order_id) | (Payment.tracking_code == idpay_id)
-    )
+    lookup_clauses = []
+    if order_id:
+        lookup_clauses.append(Payment.tracking_code == order_id)
+    if idpay_id:
+        lookup_clauses.append(Payment.tracking_code == idpay_id)
+        lookup_clauses.append(Payment.reference_id == idpay_id)
+
+    query = select(Payment).where(or_(*lookup_clauses))
     payment_res = await db.execute(query)
     payment = payment_res.scalar_one_or_none()
 
     if not payment:
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
-            f"<h2 style='color:red;'>پرداخت سفارش {order_id} یافت نشد.</h2>"
+            f"<h2 style='color:red;'>پرداخت سفارش {_esc(order_id)} یافت نشد.</h2>"
             "</body></html>",
             status_code=404,
         )
@@ -369,9 +433,26 @@ async def idpay_callback(request: Request, db: AsyncSession = Depends(get_db)):
         await db.commit()
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
-            f"<h2 style='color:red;'>پرداخت در درگاه آیدی پی لغو شد یا ناموفق بود (کد: {status}).</h2>"
-            f"<p><a href='{_get_bot_return_link()}'>بازگشت به ربات</a></p>"
+            f"<h2 style='color:red;'>پرداخت در درگاه آیدی پی لغو شد یا ناموفق بود (کد: {_esc(status)}).</h2>"
+            f"<p><a href='{_esc(_get_bot_return_link())}'>بازگشت به ربات</a></p>"
             "</body></html>"
+        )
+
+    # Bind callback idpay_id strictly to stored payment.reference_id if stored
+    if payment.reference_id and idpay_id and payment.reference_id != idpay_id:
+        return HTMLResponse(
+            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+            "<h2 style='color:red;'>خطا: شناسه تراکنش آیدی‌پی با سفارش مطابقت ندارد.</h2>"
+            "</body></html>",
+            status_code=400,
+        )
+
+    if track_id and await _is_reference_used(db, track_id, payment.id):
+        return HTMLResponse(
+            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+            "<h2 style='color:red;'>خطا: این شماره پیگیری (Track ID) قبلاً استفاده شده است.</h2>"
+            "</body></html>",
+            status_code=400,
         )
 
     api_key = None
@@ -384,10 +465,12 @@ async def idpay_callback(request: Request, db: AsyncSession = Depends(get_db)):
             sandbox = cfg.get("sandbox", False)
 
     gateway = IDPayGateway(api_key=api_key, sandbox=sandbox)
+    auth_id = payment.reference_id or idpay_id
+    expected_order = payment.tracking_code or order_id
     verify_res = await gateway.verify_payment(
-        authority=idpay_id,
+        authority=auth_id,
         amount_irr=payment.amount_irr,
-        order_id=order_id,
+        order_id=expected_order,
     )
 
     if not verify_res.success:
@@ -396,16 +479,25 @@ async def idpay_callback(request: Request, db: AsyncSession = Depends(get_db)):
         return HTMLResponse(
             f"<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             f"<h2 style='color:red;'>تایید پرداخت آیدی‌پی با خطا مواجه شد:</h2>"
-            f"<p>{verify_res.error_message}</p>"
+            f"<p>{_esc(verify_res.error_message)}</p>"
             f"</body></html>"
         )
 
-    order_service = OrderService(db)
     final_ref = verify_res.reference_id or track_id
+    if not final_ref or await _is_reference_used(db, final_ref, payment.id):
+        return HTMLResponse(
+            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+            "<h2 style='color:red;'>خطا: این شماره پیگیری قبلاً برای تراکنش دیگری ثبت شده است.</h2>"
+            "</body></html>",
+            status_code=400,
+        )
+
+    order_service = OrderService(db)
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
         reference_id=final_ref,
         admin_notes="IDPay Online Verification",
+        gateway_verified=True,
     )
     await db.commit()
 
@@ -416,7 +508,7 @@ async def idpay_callback(request: Request, db: AsyncSession = Depends(get_db)):
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
         "<h2 style='color:green;'>✅ پرداخت با موفقیت از طریق آیدی پی انجام شد و سرویس شما فعال گردید!</h2>"
-        f"<p>شماره پیگیری (Track ID): <b>{final_ref}</b></p>"
+        f"<p>شماره پیگیری (Track ID): <b>{_esc(final_ref)}</b></p>"
         "<p>اطلاعات اتصال به ربات تلگرام شما ارسال شد. لطفاً به تلگرام بازگردید.</p>"
         "</body></html>"
     )
@@ -425,6 +517,31 @@ async def idpay_callback(request: Request, db: AsyncSession = Depends(get_db)):
 # =========================================================================
 # 4. PERFECT MONEY ROUTES (CALLBACK & IPN STATUS)
 # =========================================================================
+def _validate_perfect_money_amount_and_fields(
+    params: dict,
+    gateway: PerfectMoneyGateway,
+    payment: Payment,
+) -> Optional[str]:
+    """Verify payee account, currency units, and USD amount with 0.01 rounding tolerance."""
+    payee_account = str(params.get("PAYEE_ACCOUNT") or "").strip()
+    payment_units = str(params.get("PAYMENT_UNITS") or "").strip().upper()
+    raw_amount = str(params.get("PAYMENT_AMOUNT") or "").strip()
+
+    if payee_account != gateway.account_id:
+        return "PAYEE_ACCOUNT mismatch"
+    if payment_units != "USD":
+        return "PAYMENT_UNITS must be USD"
+    try:
+        paid_usd = Decimal(raw_amount)
+    except (InvalidOperation, ValueError):
+        return "Invalid PAYMENT_AMOUNT"
+
+    expected_usd = Decimal(str(gateway.calculate_usd_amount(payment.amount_irr)))
+    if paid_usd + Decimal("0.01") < expected_usd:
+        return f"Insufficient PAYMENT_AMOUNT ({paid_usd} < {expected_usd})"
+    return None
+
+
 @router.api_route("/perfectmoney/callback", methods=["GET", "POST"], response_class=HTMLResponse)
 async def perfect_money_callback(request: Request, db: AsyncSession = Depends(get_db)):
     """Handle customer redirection back from Perfect Money SCI."""
@@ -449,13 +566,16 @@ async def perfect_money_callback(request: Request, db: AsyncSession = Depends(ge
             "</body></html>"
         )
 
-    payment_res = await db.execute(
-        select(Payment).where(
-            (Payment.tracking_code == payment_id_param)
-            | (Payment.tracking_code == f"PM-{payment_id_param}")
-            | (Payment.id == uuid.UUID(payment_id_param) if len(payment_id_param) == 36 else False)
-        )
-    )
+    pm_clauses = [
+        Payment.tracking_code == payment_id_param,
+        Payment.tracking_code == f"PM-{payment_id_param}",
+    ]
+    try:
+        pm_clauses.append(Payment.id == uuid.UUID(payment_id_param))
+    except ValueError:
+        pass
+
+    payment_res = await db.execute(select(Payment).where(or_(*pm_clauses)))
     payment = payment_res.scalar_one_or_none()
 
     if not payment:
@@ -469,47 +589,58 @@ async def perfect_money_callback(request: Request, db: AsyncSession = Depends(ge
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:green;'>✅ پرداخت با موفقیت تایید و سرویس شما فعال گردید!</h2>"
-            f"<p>شماره تراکنش (Batch): <b>{payment.reference_id or batch_num}</b></p>"
+            f"<p>شماره تراکنش (Batch): <b>{_esc(payment.reference_id or batch_num)}</b></p>"
             "<p>اطلاعات اشتراک به تلگرام شما ارسال شد.</p>"
             "</body></html>"
         )
 
-    # If status webhook hasn't processed yet, attempt verification
+    # If status webhook hasn't processed yet, attempt strict verification
     account_id = None
     passphrase = None
+    usd_rate = None
     if payment.gateway_id:
         gw = await db.get(PaymentGateway, payment.gateway_id)
         if gw:
             cfg = gw.config_dict
             account_id = cfg.get("account_id")
             passphrase = cfg.get("passphrase")
+            if cfg.get("usd_rate"):
+                try:
+                    usd_rate = int(cfg.get("usd_rate"))
+                except (TypeError, ValueError):
+                    usd_rate = None
 
-    gateway = PerfectMoneyGateway(account_id=account_id, passphrase=passphrase)
-    verify_res = await gateway.verify_payment(
-        authority=payment.tracking_code,
-        amount_irr=payment.amount_irr,
-        metadata=params,
-    )
+    gateway = PerfectMoneyGateway(account_id=account_id, passphrase=passphrase, usd_rate=usd_rate)
+    field_err = _validate_perfect_money_amount_and_fields(params, gateway, payment)
 
-    if verify_res.success:
-        order_service = OrderService(db)
-        ref_id = verify_res.reference_id or batch_num or f"PM-BAT-{payment.tracking_code}"
-        subscription = await order_service.approve_and_provision_order(
-            payment_id=payment.id,
-            reference_id=ref_id,
-            admin_notes="Perfect Money SCI Callback Verification",
+    if not field_err and batch_num and not await _is_reference_used(db, batch_num, payment.id):
+        verify_res = await gateway.verify_payment(
+            authority=payment.tracking_code,
+            amount_irr=payment.amount_irr,
+            metadata=params,
         )
-        await db.commit()
-        await _handle_payment_success_notification(
-            db, payment, subscription, ref_id, "پرفکت مانی (Perfect Money)"
-        )
-        return HTMLResponse(
-            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
-            "<h2 style='color:green;'>✅ پرداخت با موفقیت تایید و سرویس شما فعال گردید!</h2>"
-            f"<p>شماره تراکنش (Batch): <b>{ref_id}</b></p>"
-            "<p>اطلاعات اشتراک به ربات تلگرام ارسال شد.</p>"
-            "</body></html>"
-        )
+
+        if verify_res.success and verify_res.reference_id:
+            ref_id = verify_res.reference_id
+            if not await _is_reference_used(db, ref_id, payment.id):
+                order_service = OrderService(db)
+                subscription = await order_service.approve_and_provision_order(
+                    payment_id=payment.id,
+                    reference_id=ref_id,
+                    admin_notes="Perfect Money SCI Callback Verification",
+                    gateway_verified=True,
+                )
+                await db.commit()
+                await _handle_payment_success_notification(
+                    db, payment, subscription, ref_id, "پرفکت مانی (Perfect Money)"
+                )
+                return HTMLResponse(
+                    "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+                    "<h2 style='color:green;'>✅ پرداخت با موفقیت تایید و سرویس شما فعال گردید!</h2>"
+                    f"<p>شماره تراکنش (Batch): <b>{_esc(ref_id)}</b></p>"
+                    "<p>اطلاعات اشتراک به ربات تلگرام ارسال شد.</p>"
+                    "</body></html>"
+                )
 
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
@@ -537,37 +668,55 @@ async def perfect_money_status_ipn(request: Request, db: AsyncSession = Depends(
     if not payment_id_param or not batch_num:
         return {"status": "error", "message": "Missing PAYMENT_ID or PAYMENT_BATCH_NUM"}
 
-    payment_res = await db.execute(
-        select(Payment).where(
-            (Payment.tracking_code == payment_id_param)
-            | (Payment.tracking_code == f"PM-{payment_id_param}")
-        )
-    )
+    pm_clauses = [
+        Payment.tracking_code == payment_id_param,
+        Payment.tracking_code == f"PM-{payment_id_param}",
+    ]
+    try:
+        pm_clauses.append(Payment.id == uuid.UUID(payment_id_param))
+    except ValueError:
+        pass
+
+    payment_res = await db.execute(select(Payment).where(or_(*pm_clauses)))
     payment = payment_res.scalar_one_or_none()
     if not payment:
-        return {"status": "error", "message": f"Payment {payment_id_param} not found"}
+        return {"status": "error", "message": "Payment not found"}
 
     if payment.status == PaymentStatus.PAID:
         return {"status": "ok", "message": "Already processed"}
 
+    if await _is_reference_used(db, batch_num, payment.id):
+        return {"status": "error", "message": "Duplicate PAYMENT_BATCH_NUM"}
+
     account_id = None
     passphrase = None
+    usd_rate = None
     if payment.gateway_id:
         gw = await db.get(PaymentGateway, payment.gateway_id)
         if gw:
             cfg = gw.config_dict
             account_id = cfg.get("account_id")
             passphrase = cfg.get("passphrase")
+            if cfg.get("usd_rate"):
+                try:
+                    usd_rate = int(cfg.get("usd_rate"))
+                except (TypeError, ValueError):
+                    usd_rate = None
 
-    gateway = PerfectMoneyGateway(account_id=account_id, passphrase=passphrase)
+    gateway = PerfectMoneyGateway(account_id=account_id, passphrase=passphrase, usd_rate=usd_rate)
     if not gateway.validate_callback(params):
         return {"status": "error", "message": "V2_HASH validation failed"}
+
+    field_err = _validate_perfect_money_amount_and_fields(params, gateway, payment)
+    if field_err:
+        return {"status": "error", "message": field_err}
 
     order_service = OrderService(db)
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
         reference_id=batch_num,
         admin_notes="Perfect Money IPN Webhook Verification",
+        gateway_verified=True,
     )
     await db.commit()
 
@@ -600,7 +749,7 @@ async def stripe_callback(request: Request, db: AsyncSession = Depends(get_db)):
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>پرداخت در درگاه استرایپ (Stripe) لغو شد.</h2>"
-            f"<p><a href='{_get_bot_return_link()}'>بازگشت به ربات تلگرام</a></p>"
+            f"<p><a href='{_esc(_get_bot_return_link())}'>بازگشت به ربات تلگرام</a></p>"
             "</body></html>"
         )
 
@@ -612,13 +761,14 @@ async def stripe_callback(request: Request, db: AsyncSession = Depends(get_db)):
             status_code=400,
         )
 
-    payment_res = await db.execute(
-        select(Payment).where(
-            (Payment.tracking_code == tracking_code)
-            | (Payment.tracking_code == session_id)
-            | (Payment.reference_id == session_id)
-        )
-    )
+    stripe_clauses = []
+    if tracking_code:
+        stripe_clauses.append(Payment.tracking_code == tracking_code)
+    if session_id:
+        stripe_clauses.append(Payment.tracking_code == session_id)
+        stripe_clauses.append(Payment.reference_id == session_id)
+
+    payment_res = await db.execute(select(Payment).where(or_(*stripe_clauses)))
     payment = payment_res.scalar_one_or_none()
     if not payment:
         return HTMLResponse(
@@ -636,35 +786,61 @@ async def stripe_callback(request: Request, db: AsyncSession = Depends(get_db)):
             "</body></html>"
         )
 
+    # Never allow an arbitrary caller-supplied session_id to verify a different payment
+    if payment.reference_id:
+        if session_id and session_id != payment.reference_id:
+            return HTMLResponse(
+                "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+                "<h2 style='color:red;'>خطا: شناسه نشست استرایپ با سفارش ثبت‌شده مطابقت ندارد.</h2>"
+                "</body></html>",
+                status_code=400,
+            )
+        auth_to_verify = payment.reference_id
+    else:
+        auth_to_verify = session_id or payment.tracking_code
+
     secret_key = None
-    currency = "USD"
-    rate = 70000
+    currency = None
+    rate = None
     if payment.gateway_id:
         gw = await db.get(PaymentGateway, payment.gateway_id)
         if gw:
             cfg = gw.config_dict
             secret_key = cfg.get("secret_key")
-            currency = cfg.get("currency", "USD")
-            rate = int(cfg.get("exchange_rate", 70000) or 70000)
+            currency = cfg.get("currency") or None
+            rate = int(cfg.get("exchange_rate")) if cfg.get("exchange_rate") else None
 
     gateway = StripeGateway(secret_key=secret_key, currency=currency, exchange_rate_toman=rate)
-    auth_to_verify = session_id or payment.reference_id or payment.tracking_code
-    verify_res = await gateway.verify_payment(authority=auth_to_verify, amount_irr=payment.amount_irr)
+    verify_res = await gateway.verify_payment(
+        authority=auth_to_verify,
+        amount_irr=payment.amount_irr,
+        expected_payment_id=str(payment.id),
+        expected_tracking_code=payment.tracking_code,
+    )
 
     if not verify_res.success:
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>تایید پرداخت درگاه استرایپ ناموفق بود:</h2>"
-            f"<p>{verify_res.error_message}</p>"
+            f"<p>{_esc(verify_res.error_message)}</p>"
             "</body></html>"
         )
 
-    order_service = OrderService(db)
     final_ref = verify_res.reference_id or auth_to_verify
+    if await _is_reference_used(db, final_ref, payment.id) or await _is_reference_used(db, auth_to_verify, payment.id):
+        return HTMLResponse(
+            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+            "<h2 style='color:red;'>خطا: این تراکنش استرایپ قبلاً برای سفارش دیگری ثبت شده است.</h2>"
+            "</body></html>",
+            status_code=400,
+        )
+
+    order_service = OrderService(db)
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
         reference_id=final_ref,
         admin_notes="Stripe Checkout Online Verification",
+        gateway_verified=True,
     )
     await db.commit()
 
@@ -675,7 +851,7 @@ async def stripe_callback(request: Request, db: AsyncSession = Depends(get_db)):
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
         "<h2 style='color:green;'>✅ پرداخت ارزی از طریق استرایپ (Stripe) با موفقیت انجام شد و سرویس شما فعال گردید!</h2>"
-        f"<p>شناسه تراکنش: <b>{final_ref}</b></p>"
+        f"<p>شناسه تراکنش: <b>{_esc(final_ref)}</b></p>"
         "<p>اطلاعات اتصال به ربات تلگرام شما ارسال شد. لطفاً به تلگرام بازگردید.</p>"
         "</body></html>"
     )

@@ -138,7 +138,11 @@ def update_env_variable(key: str, value: Any):
 
     # 3. Update in-memory cache
     _env_cache[k_upper] = val_str
-    logger.info(f"Synchronized dynamic setting {key}={val_str}")
+    sensitive_markers = ("PASSWORD", "SECRET", "TOKEN", "KEY", "HASH", "PASSPHRASE")
+    if any(marker in k_upper for marker in sensitive_markers):
+        logger.info(f"Synchronized dynamic setting {key}=***REDACTED***")
+    else:
+        logger.info(f"Synchronized dynamic setting {key}={val_str}")
 
 
 class Settings(BaseSettings):
@@ -378,7 +382,7 @@ class Settings(BaseSettings):
 
     @property
     def CRYPTO_WALLET_TRC20(self) -> str:
-        v = get_live_env("CRYPTO_WALLET_TRC20", get_live_env("CRYPTO_WALLET_USDT", "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"))
+        v = get_live_env("CRYPTO_WALLET_TRC20", get_live_env("CRYPTO_WALLET_USDT", ""))
         return str(v)
 
     @CRYPTO_WALLET_TRC20.setter
@@ -389,7 +393,7 @@ class Settings(BaseSettings):
 
     @property
     def CRYPTO_WALLET_BEP20(self) -> str:
-        v = get_live_env("CRYPTO_WALLET_BEP20", "0x587EF4ea392c6947688533fb0550Bae94B8f0E8a")
+        v = get_live_env("CRYPTO_WALLET_BEP20", "")
         return str(v)
 
     @CRYPTO_WALLET_BEP20.setter
@@ -417,7 +421,7 @@ class Settings(BaseSettings):
 
     @property
     def CRYPTO_WALLET_USDT(self) -> str:
-        v = get_live_env("CRYPTO_WALLET_USDT", get_live_env("CRYPTO_WALLET_TRC20", "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"))
+        v = get_live_env("CRYPTO_WALLET_USDT", get_live_env("CRYPTO_WALLET_TRC20", ""))
         return str(v)
 
     @CRYPTO_WALLET_USDT.setter

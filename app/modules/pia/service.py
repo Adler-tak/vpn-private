@@ -5,6 +5,7 @@ Includes background thread runner and concurrency locking to prevent HTTP timeou
 """
 
 import os
+import re
 import sys
 import json
 import time
@@ -29,7 +30,8 @@ logger = logging.getLogger(__name__)
 
 DB_PATH = os.getenv("XUI_DB_PATH", "/etc/x-ui/x-ui.db")
 BAK_PATH = os.getenv("XUI_BAK_PATH", "/etc/x-ui/x-ui.db.bak")
-DOCKER_CONTAINER = "3x"
+DOCKER_CONTAINER = os.getenv("XUI_CONTAINER_NAME", "3x")
+_CONTAINER_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]+$")
 
 TARGET_BALANCERS: List[str] = []
 
@@ -58,8 +60,9 @@ class PiaSyncService:
 
     @classmethod
     def get_status(cls) -> Dict[str, Any]:
-        """Returns the current sync execution status."""
-        return cls._status
+        """Returns a thread-safe snapshot of the current sync execution status."""
+        with cls._lock:
+            return dict(cls._status)
 
     @classmethod
     def start_background_sync(cls) -> Dict[str, Any]:
@@ -170,16 +173,14 @@ class PiaSyncService:
                     "status": "authenticated",
                     "message": "ورود به حساب PIA با موفقیت تایید و ذخیره شد. اکنون می‌توانید همگام‌سازی نودها را اجرا کنید.",
                 }
-            cls.save_credentials(clean_user, clean_pass)
             return {
                 "status": "error",
                 "message": f"خطا در احراز هویت PIA (کد {res.status_code}): نام کاربری یا رمز عبور اشتباه است.",
             }
         except Exception as exc:
-            cls.save_credentials(clean_user, clean_pass)
             return {
                 "status": "error",
-                "message": f"اطلاعات ذخیره شد اما اتصال به سرور احراز هویت PIA برقرار نشد: {exc}",
+                "message": f"اتصال به سرور احراز هویت PIA برقرار نشد: {exc}",
             }
 
     @classmethod
@@ -209,8 +210,9 @@ class PiaSyncService:
         return None
 
     @classmethod
-    def fetch_candidate_nodes(cls, token: str) -> Dict[str, List[Dict]]:
-        active_balancers = cls.get_target_balancers()
+    def fetch_candidate_nodes(cls, token: str, active_balancers: Optional[List[str]] = None) -> Dict[str, List[Dict]]:
+        if active_balancers is None:
+            active_balancers = cls.get_target_balancers()
         nodes_by_balancer = {b: [] for b in active_balancers}
         seen_ips = set()
 
@@ -354,29 +356,33 @@ class PiaSyncService:
     @staticmethod
     def restart_3x_container() -> bool:
         """Restarts 3X-UI container via docker socket or docker CLI."""
+        container_name = os.getenv("XUI_CONTAINER_NAME", DOCKER_CONTAINER)
+        if not container_name or not _CONTAINER_NAME_RE.fullmatch(container_name):
+            logger.error(f"Refusing to restart invalid Docker container name: {container_name!r}")
+            return False
+
         if os.path.exists("/var/run/docker.sock"):
             try:
-                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s.settimeout(12.0)
-                s.connect("/var/run/docker.sock")
-                req = f"POST /containers/{DOCKER_CONTAINER}/restart HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-                s.sendall(req.encode())
-                resp = b""
-                while True:
-                    chunk = s.recv(4096)
-                    if not chunk:
-                        break
-                    resp += chunk
-                s.close()
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.settimeout(12.0)
+                    s.connect("/var/run/docker.sock")
+                    req = f"POST /containers/{container_name}/restart HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                    s.sendall(req.encode())
+                    resp = b""
+                    while True:
+                        chunk = s.recv(4096)
+                        if not chunk:
+                            break
+                        resp += chunk
                 if b"204 No Content" in resp or b"200 OK" in resp:
-                    logger.info("Restarted container 3x via unix socket.")
+                    logger.info(f"Restarted container {container_name} via unix socket.")
                     return True
             except Exception as e:
                 logger.warning(f"Socket restart failed: {e}")
 
         try:
-            subprocess.run(["docker", "restart", DOCKER_CONTAINER], check=True, timeout=20)
-            logger.info("Restarted container 3x via docker CLI.")
+            subprocess.run(["docker", "restart", container_name], check=True, timeout=20)
+            logger.info(f"Restarted container {container_name} via docker CLI.")
             return True
         except Exception as e:
             logger.error(f"Failed to restart container via CLI: {e}")
@@ -390,7 +396,8 @@ class PiaSyncService:
         if not token:
             return {"success": False, "error": "احراز هویت PIA با خطا مواجه شد."}
 
-        nodes_by_b = cls.fetch_candidate_nodes(token)
+        active_balancers = list(cls.get_target_balancers())
+        nodes_by_b = cls.fetch_candidate_nodes(token, active_balancers=active_balancers)
         all_tasks = []
         for n_list in nodes_by_b.values():
             all_tasks.extend(n_list)
@@ -398,8 +405,7 @@ class PiaSyncService:
         if not all_tasks:
             return {"success": False, "error": "هیچ نود کاندیدی یافت نشد."}
 
-        active_balancers = cls.get_target_balancers()
-        registered_by_balancer = {b: [] for b in active_balancers}
+        registered_by_balancer: Dict[str, List[str]] = {b: [] for b in active_balancers}
         all_outbounds = []
         used_tags = set()
 
@@ -469,7 +475,7 @@ class PiaSyncService:
                         "piaHostname": res.get("piaHostname", "")
                     }
                     all_outbounds.append(outbound)
-                    registered_by_balancer[b_tag].append(unique_tag)
+                    registered_by_balancer.setdefault(b_tag, []).append(unique_tag)
 
         total_live = sum(len(v) for v in registered_by_balancer.values())
         if total_live == 0:

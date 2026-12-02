@@ -33,6 +33,8 @@ from app.modules.bot_texts.service import get_bot_text
 router = Router()
 logger = logging.getLogger(__name__)
 
+MAX_WALLET_TOPUP_TOMAN = 500_000_000
+
 
 def to_english_digits(text: str) -> str:
     """Convert Persian and Arabic numerals to English digits."""
@@ -132,6 +134,8 @@ async def handle_topup_preset_amount(callback: CallbackQuery, state: FSMContext,
     min_amount = settings.MIN_WALLET_TOPUP_TOMAN
     if amount_toman < min_amount:
         return await callback.answer(f"حداقل مبلغ شارژ {min_amount:,} تومان است.", show_alert=True)
+    if amount_toman > MAX_WALLET_TOPUP_TOMAN:
+        return await callback.answer(f"حداکثر مبلغ مجاز شارژ {MAX_WALLET_TOPUP_TOMAN:,} تومان است.", show_alert=True)
 
     await state.update_data(amount_toman=amount_toman)
     await state.set_state(WalletTopupState.selecting_method)
@@ -141,7 +145,7 @@ async def handle_topup_preset_amount(callback: CallbackQuery, state: FSMContext,
 
 @router.message(WalletTopupState.entering_amount, F.text)
 async def handle_topup_text_amount(message: Message, state: FSMContext, db_session: AsyncSession):
-    raw_text = to_english_digits(message.text.strip().replace(",", "").replace("،", "").replace(" ", ""))
+    raw_text = to_english_digits((message.text or "").strip().replace(",", "").replace("،", "").replace(" ", ""))
     if not raw_text.isdigit():
         return await message.answer(
             "⚠️ لطفاً مبلغ را تنها به صورت <b>عدد (به تومان)</b> ارسال کنید یا از گزینه‌های بالا انتخاب نمایید:",
@@ -153,6 +157,11 @@ async def handle_topup_text_amount(message: Message, state: FSMContext, db_sessi
     if amount_toman < min_amount:
         return await message.answer(
             f"⚠️ حداقل مبلغ شارژ کیف پول <b>{min_amount:,} تومان</b> می‌باشد.\nلطفاً مبلغی مساوی یا بیشتر وارد فرمایید:",
+            parse_mode="HTML",
+        )
+    if amount_toman > MAX_WALLET_TOPUP_TOMAN:
+        return await message.answer(
+            f"⚠️ حداکثر مبلغ مجاز برای هر تراکنش شارژ کیف پول <b>{MAX_WALLET_TOPUP_TOMAN:,} تومان</b> می‌باشد.\nلطفاً مبلغی کمتر وارد فرمایید:",
             parse_mode="HTML",
         )
 
@@ -308,6 +317,13 @@ async def handle_topup_method_selected(
             description="شارژ کیف پول VPN Private",
             metadata={"tracking_code": tracking_code, "phone": getattr(db_user, "phone", "")},
         )
+        if init_res.status == "FAILED" or not init_res.redirect_url:
+            await callback.message.answer(
+                f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه سامان (SEP).'}",
+                parse_mode="HTML",
+            )
+            await callback.answer()
+            return
         if init_res.authority:
             payment.admin_notes = f"TOKEN:{init_res.authority}"
             payment.reference_id = init_res.authority
@@ -358,6 +374,13 @@ async def handle_topup_method_selected(
             description="شارژ کیف پول VPN Private",
             metadata={"tracking_code": tracking_code, "name": db_user.first_name or "کاربر", "phone": getattr(db_user, "phone", "")},
         )
+        if init_res.status == "FAILED" or not init_res.redirect_url:
+            await callback.message.answer(
+                f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه آیدی پی (IDPay).'}",
+                parse_mode="HTML",
+            )
+            await callback.answer()
+            return
         if init_res.authority:
             payment.reference_id = init_res.authority
             await db_session.commit()
@@ -404,6 +427,13 @@ async def handle_topup_method_selected(
             amount_irr=amount_irr,
             description="شارژ کیف پول VPN Private",
         )
+        if init_res.status == "FAILED" or not init_res.redirect_url:
+            await callback.message.answer(
+                f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه زرین‌پال.'}",
+                parse_mode="HTML",
+            )
+            await callback.answer()
+            return
         payment.tracking_code = init_res.authority
         await db_session.commit()
 
@@ -517,6 +547,13 @@ async def handle_topup_method_selected(
             amount_irr=amount_irr,
             description="شارژ کیف پول VPN Private",
         )
+        if init_res.status == "FAILED" or not init_res.redirect_url:
+            await callback.message.answer(
+                f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه پرفکت مانی.'}",
+                parse_mode="HTML",
+            )
+            await callback.answer()
+            return
         payment.tracking_code = init_res.tracking_code
         await db_session.commit()
 
@@ -610,12 +647,17 @@ async def show_topup_crypto_instructions(
 
     if network.lower() in ("bep20", "bsc", "bep-20"):
         net_title = "BEP-20 (BSC)"
-        wallet_addr = settings.CRYPTO_WALLET_BEP20 or "0x587EF4ea392c6947688533fb0550Bae94B8f0E8a"
+        wallet_addr = (settings.CRYPTO_WALLET_BEP20 or "").strip()
         net_alert = "⚠️ <b>توجه مهم:</b> لطفاً انتقال را دقیقاً بر روی شبکه <b>BEP-20 (Binance Smart Chain / BSC)</b> انجام دهید."
     else:
         net_title = "TRC-20 (Tron)"
-        wallet_addr = settings.CRYPTO_WALLET_TRC20 or "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+        wallet_addr = (settings.CRYPTO_WALLET_TRC20 or "").strip()
         net_alert = "⚠️ <b>توجه مهم:</b> لطفاً انتقال را دقیقاً بر روی شبکه <b>TRC-20 (Tron)</b> انجام دهید."
+
+    if not wallet_addr:
+        await state.clear()
+        await callback.message.edit_text("⚠️ آدرس کیف پول این شبکه هنوز توسط مدیریت تنظیم نشده است. لطفاً روش پرداخت دیگری انتخاب نمایید.")
+        return
 
     qr_buf = generate_qr_buffer(wallet_addr)
     qr_file = BufferedInputFile(qr_buf.getvalue(), filename=f"usdt_{network.lower()}_qr.png")
@@ -693,8 +735,10 @@ async def handle_topup_receipt_upload(
     if payment_id_str:
         try:
             payment = await db_session.get(Payment, uuid.UUID(payment_id_str))
+            if payment and (payment.user_id != db_user.id or payment.status != PaymentStatus.PENDING):
+                payment = None
         except Exception:
-            pass
+            payment = None
 
     if not payment:
         pay_res = await db_session.execute(
@@ -724,8 +768,11 @@ async def handle_topup_receipt_upload(
             return await message.answer("⚠️ حجم فایل ارسالی بیش از حد مجاز (۱۵ مگابایت) است.")
         file_id = doc.file_id
     elif message.text:
+        txid_text = (message.text or "").strip()
+        if not txid_text:
+            return await message.answer("⚠️ لطفاً تصویر رسید یا کد رهگیری را ارسال فرمایید.")
         is_text_txid = True
-        file_id = f"TXID:{message.text.strip()}"
+        file_id = f"TXID:{txid_text}"
     else:
         return await message.answer("⚠️ لطفاً تصویر رسید یا کد رهگیری را ارسال فرمایید.")
 
@@ -768,7 +815,7 @@ async def handle_topup_receipt_upload(
         f"🔖 <b>کد پیگیری:</b> <code>{payment.tracking_code}</code>\n"
     )
     if is_text_txid:
-        admin_caption += f"🔗 <b>کد رهگیری / TXID:</b>\n<code>{html.escape(message.text.strip())}</code>\n"
+        admin_caption += f"🔗 <b>کد رهگیری / TXID:</b>\n<code>{html.escape((message.text or '').strip())}</code>\n"
 
     approval_kb = get_admin_payment_approval_keyboard(str(payment.id))
     await notify_all_admins(

@@ -7,8 +7,10 @@ import os
 import json
 import inspect
 import logging
+import time
 from typing import Any, Optional, Dict, List
 from sqlalchemy import select
+from app.core.config import get_live_env
 from app.database.session import async_session_factory, sync_session_factory
 from app.database.models.setting import SystemSetting
 
@@ -87,13 +89,13 @@ DEFAULT_SYSTEM_SETTINGS: List[Dict[str, str]] = [
     },
     {
         "key": "CRYPTO_WALLET_TRC20",
-        "value": "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+        "value": "",
         "category": "crypto",
         "description": "آدرس ولت دریافت تتر شبکه TRC20",
     },
     {
         "key": "CRYPTO_WALLET_USDT",
-        "value": "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+        "value": "",
         "category": "crypto",
         "description": "آدرس ولت تتر پیش‌فرض",
     },
@@ -105,7 +107,7 @@ DEFAULT_SYSTEM_SETTINGS: List[Dict[str, str]] = [
     },
     {
         "key": "CRYPTO_WALLET_BEP20",
-        "value": "0x587EF4ea392c6947688533fb0550Bae94B8f0E8a",
+        "value": "",
         "category": "crypto",
         "description": "آدرس ولت دریافت تتر شبکه BEP20",
     },
@@ -323,8 +325,13 @@ DEFAULT_SYSTEM_SETTINGS: List[Dict[str, str]] = [
 _settings_cache: Dict[str, Any] = {}
 _settings_initialized: bool = False
 _last_db_sync_check: float = 0.0
+_last_db_refresh_ts: float = 0.0
 _last_db_mtime: float = 0.0
+_last_wal_mtime: float = 0.0
 _last_json_mtime: float = 0.0
+_bot_username_cache_value: Optional[str] = None
+_bot_username_cache_ts: float = 0.0
+_BOT_USERNAME_CACHE_TTL: float = 15.0
 
 
 class _AwaitableNone:
@@ -360,11 +367,10 @@ class SettingsService:
     def _refresh_cache_if_stale(cls) -> None:
         """
         Cross-container cache synchronization (vpn-api <-> vpn-bot):
-        Checks mtime of system_settings.json and vpn_private.db at most once per second.
-        When vpn-api updates settings in Web Admin, vpn-bot immediately reloads fresh DB values.
+        Checks mtime of system_settings.json, vpn_private.db, and vpn_private.db-wal at most once per second,
+        with a 5s TTL fallback so WAL mode and PostgreSQL both stay fresh.
         """
-        global _settings_cache, _last_db_sync_check, _last_db_mtime, _last_json_mtime
-        import time
+        global _settings_cache, _last_db_sync_check, _last_db_refresh_ts, _last_db_mtime, _last_wal_mtime, _last_json_mtime
         now = time.monotonic()
         if (now - _last_db_sync_check) < 1.0 and _settings_cache:
             return
@@ -373,10 +379,19 @@ class SettingsService:
         try:
             from app.core.config import PROJECT_ROOT, SETTINGS_JSON_PATH
             db_path = PROJECT_ROOT / "vpn_private.db"
+            wal_path = PROJECT_ROOT / "vpn_private.db-wal"
             db_mtime = os.path.getmtime(db_path) if db_path.exists() else 0.0
+            wal_mtime = os.path.getmtime(wal_path) if wal_path.exists() else 0.0
             json_mtime = os.path.getmtime(SETTINGS_JSON_PATH) if SETTINGS_JSON_PATH.exists() else 0.0
+            ttl_expired = (now - _last_db_refresh_ts) >= 5.0
 
-            if db_mtime != _last_db_mtime or json_mtime != _last_json_mtime:
+            if (
+                not _settings_cache
+                or db_mtime != _last_db_mtime
+                or wal_mtime != _last_wal_mtime
+                or json_mtime != _last_json_mtime
+                or ttl_expired
+            ):
                 with sync_session_factory() as session:
                     res = session.execute(select(SystemSetting))
                     rows = res.scalars().all()
@@ -384,7 +399,9 @@ class SettingsService:
                         for row in rows:
                             _settings_cache[row.key.upper()] = row.value
                 _last_db_mtime = db_mtime
+                _last_wal_mtime = wal_mtime
                 _last_json_mtime = json_mtime
+                _last_db_refresh_ts = now
         except Exception:
             pass
 
@@ -861,59 +878,57 @@ async def get_effective_bot_username(session: Optional[Any] = None) -> str:
 
 
 def get_effective_bot_username_sync() -> str:
-    """Synchronous resolution of active bot username."""
-    # 1. Try sync DB query for active TelegramBot
+    """Synchronous resolution of active bot username using shared sync session factory and 15s TTL cache."""
+    global _bot_username_cache_value, _bot_username_cache_ts
+    now = time.monotonic()
+    if _bot_username_cache_value and (now - _bot_username_cache_ts) < _BOT_USERNAME_CACHE_TTL:
+        return _bot_username_cache_value
+
+    resolved: Optional[str] = None
+
+    # 1. Try sync DB query for active TelegramBot via shared sync_session_factory
     try:
-        from sqlalchemy import create_engine, select
-        from sqlalchemy.orm import Session
         from app.database.models.bot import TelegramBot
-        from app.core.config import settings
-
-        sync_url = getattr(settings, "DATABASE_URL_SYNC", "")
-        if "sqlite" in settings.DATABASE_URL and "sqlite" not in sync_url:
-            sync_url = settings.DATABASE_URL.replace("sqlite+aiosqlite", "sqlite")
-        elif "postgresql" in settings.DATABASE_URL and "postgresql" not in sync_url:
-            sync_url = settings.DATABASE_URL.replace("postgresql+asyncpg", "postgresql")
-
-        if sync_url:
-            if "sqlite" in sync_url:
-                engine = create_engine(sync_url, connect_args={"check_same_thread": False})
-            else:
-                engine = create_engine(sync_url, pool_pre_ping=True)
-            with Session(engine) as s:
-                stmt = select(TelegramBot.username).where(TelegramBot.is_active == True).limit(1)
-                active_u = s.execute(stmt).scalar_one_or_none()
-                if active_u and str(active_u).strip():
-                    return str(active_u).lstrip("@").strip()
+        with sync_session_factory() as s:
+            stmt = select(TelegramBot.username).where(TelegramBot.is_active == True).limit(1)
+            active_u = s.execute(stmt).scalar_one_or_none()
+            if active_u and str(active_u).strip():
+                resolved = str(active_u).lstrip("@").strip()
     except Exception:
         pass
 
     # 2. SystemSetting cache
-    try:
-        cached_u = SettingsService.get_str("BOT_USERNAME", "")
-        if cached_u and cached_u.strip() and cached_u != "VPNPrivateBot":
-            return cached_u.lstrip("@").strip()
-    except Exception:
-        pass
+    if not resolved:
+        try:
+            cached_u = SettingsService.get_str("BOT_USERNAME", "")
+            if cached_u and cached_u.strip() and cached_u != "VPNPrivateBot":
+                resolved = cached_u.lstrip("@").strip()
+        except Exception:
+            pass
 
     # 3. get_live_env
-    try:
-        env_u = get_live_env("BOT_USERNAME", "")
-        if env_u and env_u.strip() and env_u != "VPNPrivateBot":
-            return env_u.lstrip("@").strip()
-    except Exception:
-        pass
+    if not resolved:
+        try:
+            env_u = get_live_env("BOT_USERNAME", "")
+            if env_u and env_u.strip() and env_u != "VPNPrivateBot":
+                resolved = env_u.lstrip("@").strip()
+        except Exception:
+            pass
 
     # 4. settings.BOT_USERNAME
-    try:
-        from app.core.config import settings
-        cfg_u = getattr(settings, "BOT_USERNAME", "")
-        if cfg_u and cfg_u.strip() and cfg_u != "VPNPrivateBot":
-            return cfg_u.lstrip("@").strip()
-    except Exception:
-        pass
+    if not resolved:
+        try:
+            from app.core.config import settings
+            cfg_u = getattr(settings, "BOT_USERNAME", "")
+            if cfg_u and cfg_u.strip() and cfg_u != "VPNPrivateBot":
+                resolved = cfg_u.lstrip("@").strip()
+        except Exception:
+            pass
 
-    return "VPNPrivateSell_Bot"
+    final_username = resolved or "VPNPrivateSell_Bot"
+    _bot_username_cache_value = final_username
+    _bot_username_cache_ts = now
+    return final_username
 
 
 get_effective_email_suffix = SettingsService.get_effective_email_suffix

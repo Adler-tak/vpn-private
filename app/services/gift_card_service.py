@@ -1,4 +1,5 @@
 """Telegram Gift Subscription Card Service."""
+import html
 import logging
 import secrets
 import uuid
@@ -10,7 +11,9 @@ from sqlalchemy.orm import selectinload
 from app.database.models.voucher import Voucher
 from app.database.models.product import Product
 from app.database.models.user import User, Wallet
+from app.core.exceptions import InsufficientFundsError
 from app.modules.vouchers.service import VoucherService, VOUCHER_ALPHABET, normalize_voucher_code
+from app.modules.wallets.service import WalletService
 from app.services.settings_service import get_effective_bot_username
 
 logger = logging.getLogger(__name__)
@@ -40,31 +43,36 @@ class GiftCardService:
         if not product or not product.is_active:
             raise ValueError("بسته انتخابی نامعتبر یا غیرفعال است.")
 
-        # Check wallet balance
-        w_res = await db.execute(select(Wallet).where(Wallet.user_id == user.id))
-        wallet = w_res.scalars().first()
-
-        current_balance = wallet.balance_toman if wallet else 0
-        if current_balance < product.price_toman:
-            diff = product.price_toman - current_balance
-            return {
-                "success": False,
-                "needs_topup": True,
-                "message": f"موجودی کیف پول شما کافی نیست. کسری: {diff:,} تومان",
-                "required_toman": product.price_toman,
-                "current_balance": current_balance,
-                "shortage_toman": diff,
-            }
-
-        # Deduct wallet balance
-        if wallet:
-            wallet.balance_irr -= (product.price_toman * 10)
-
-        # Generate unique code
+        # Generate unique code first so ledger reference includes gift code
         code = generate_gift_code()
-        # Verify uniqueness
         while (await db.execute(select(Voucher).where(Voucher.code == code))).scalar_one_or_none():
             code = generate_gift_code()
+
+        # Atomically deduct wallet balance and write double-entry ledger
+        amount_irr = product.price_toman * 10
+        wallet_svc = WalletService(db)
+        if amount_irr > 0:
+            try:
+                new_balance_irr = await wallet_svc.debit(
+                    user_id=user.id,
+                    amount_irr=amount_irr,
+                    order_id=f"GIFT:{code}",
+                    reason="GIFT_CARD",
+                )
+            except InsufficientFundsError:
+                current_bal_irr = await wallet_svc.get_balance(user.id)
+                current_balance = current_bal_irr // 10
+                diff = max(0, product.price_toman - current_balance)
+                return {
+                    "success": False,
+                    "needs_topup": True,
+                    "message": f"موجودی کیف پول شما کافی نیست. کسری: {diff:,} تومان",
+                    "required_toman": product.price_toman,
+                    "current_balance": current_balance,
+                    "shortage_toman": diff,
+                }
+        else:
+            new_balance_irr = await wallet_svc.get_balance(user.id)
 
         clean_sender = (sender_name or user.first_name or "یک دوست عزیز").strip()[:64]
         clean_note = (gift_note or "یک هدیه ویژه اینترنت پرسرعت و بدون محدودیت برای شما 🎁").strip()[:200]
@@ -91,13 +99,17 @@ class GiftCardService:
         bot_user = raw_bot_user.lstrip("@")
 
         deep_link = f"https://t.me/{bot_user}?start=gift_{code}"
+        safe_sender = html.escape(clean_sender)
+        safe_note = html.escape(clean_note)
+        safe_product_name = html.escape(product.name or "")
+        safe_deep_link = html.escape(deep_link)
         share_text = (
-            f"🎁✨ *کارت هدیه اشتراک VPN Private* ✨🎁\n\n"
-            f"💌 *از طرف:* {clean_sender}\n"
-            f"📝 *پیام:* {clean_note}\n\n"
-            f"📦 *بسته هدیه:* {product.name} ({product.traffic_gb} گیگابایت - {product.duration_days} روزه)\n\n"
-            f"👇 *جهت فعال‌سازی آنی و دریافت کانفیگ اتصال، روی لینک زیر کلیک کنید:*\n"
-            f"{deep_link}"
+            f"🎁✨ <b>کارت هدیه اشتراک VPN Private</b> ✨🎁\n\n"
+            f"💌 <b>از طرف:</b> {safe_sender}\n"
+            f"📝 <b>پیام:</b> {safe_note}\n\n"
+            f"📦 <b>بسته هدیه:</b> {safe_product_name} ({product.traffic_gb} گیگابایت - {product.duration_days} روزه)\n\n"
+            f"👇 <b>جهت فعال‌سازی آنی و دریافت کانفیگ اتصال، روی لینک زیر کلیک کنید:</b>\n"
+            f"{safe_deep_link}"
         )
 
         logger.info(
@@ -115,7 +127,7 @@ class GiftCardService:
             "sender_name": clean_sender,
             "gift_note": clean_note,
             "share_text": share_text,
-            "new_balance_toman": wallet.balance_toman if wallet else 0,
+            "new_balance_toman": new_balance_irr // 10,
         }
 
     @classmethod

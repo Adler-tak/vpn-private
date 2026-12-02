@@ -243,7 +243,9 @@ async def handle_skip_coupon(callback: CallbackQuery, state: FSMContext, db_user
 
 @router.message(PurchaseOrderState.entering_coupon)
 async def handle_coupon_input(message: Message, state: FSMContext, db_user: User, db_session: AsyncSession):
-    coupon_code = message.text.strip()
+    coupon_code = (message.text or "").strip()
+    if not coupon_code:
+        return await message.answer("⚠️ لطفاً کد تخفیف را به صورت متن وارد فرمایید یا دکمه «رد شدن» را لمس کنید.")
     await proceed_to_order_confirmation(message, state, db_user, db_session, coupon_code=coupon_code)
 
 
@@ -403,17 +405,34 @@ async def handle_payment_selection(
     db_user: User,
     db_session: AsyncSession,
 ):
-    _, order_id_str, method = callback.data.split(":")
-    if method != PaymentMethod.CARD_TO_CARD:
-        try:
-            await callback.answer()
-        except Exception:
-            pass
-    order_id = uuid.UUID(order_id_str)
+    parts = callback.data.split(":")
+    if len(parts) < 3:
+        return await callback.answer("درخواست پرداخت نامعتبر است.", show_alert=True)
+    _, order_id_str, method = parts[0], parts[1], parts[2]
+    try:
+        order_id = uuid.UUID(order_id_str)
+    except ValueError:
+        return await callback.answer("شناسه سفارش نامعتبر است.", show_alert=True)
+
+    order = await db_session.get(Order, order_id)
+    if not order or order.user_id != db_user.id:
+        return await callback.answer("سفارش یافت نشد یا دسترسی غیرمجاز است.", show_alert=True)
+    if order.status not in (OrderStatus.CREATED, OrderStatus.PAYMENT_PENDING):
+        return await callback.answer("این سفارش قبلاً پردازش شده یا منقضی گردیده است.", show_alert=True)
+
     order_service = OrderService(db_session)
     sub_service = SubscriptionService(db_session)
 
-    payment, init_res = await order_service.initiate_payment(order_id, method)
+    try:
+        payment, init_res = await order_service.initiate_payment(
+            order_id,
+            method,
+            user_id=db_user.id,
+        )
+    except Exception as exc:
+        await db_session.rollback()
+        logger.warning(f"Payment initiation failed for order {order_id}: {exc}")
+        return await callback.answer(f"❌ {str(exc)[:180]}", show_alert=True)
 
     if method == PaymentMethod.WALLET:
         # Immediate provisioning succeeded
@@ -552,6 +571,14 @@ async def handle_payment_selection(
             return
 
     elif method == PaymentMethod.ZARINPAL:
+        if init_res.status == "FAILED" or not init_res.redirect_url:
+            await callback.message.answer(
+                f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه زرین‌پال.'}",
+                parse_mode="HTML",
+            )
+            await callback.answer()
+            return
+
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🔗 ورود به صفحه پرداخت زرین‌پال", url=init_res.redirect_url)],
             [InlineKeyboardButton(text="❌ انصراف", callback_data="cancel_action")]
@@ -565,11 +592,12 @@ async def handle_payment_selection(
         await state.clear()
 
     elif method == PaymentMethod.SEP:
-        if init_res.status == "FAILED":
+        if init_res.status == "FAILED" or not init_res.redirect_url:
             await callback.message.answer(
                 f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه سامان.'}",
                 parse_mode="HTML",
             )
+            await callback.answer()
             return
 
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -587,11 +615,12 @@ async def handle_payment_selection(
         await state.clear()
 
     elif method == PaymentMethod.IDPAY:
-        if init_res.status == "FAILED":
+        if init_res.status == "FAILED" or not init_res.redirect_url:
             await callback.message.answer(
                 f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه آیدی پی.'}",
                 parse_mode="HTML",
             )
+            await callback.answer()
             return
 
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -609,6 +638,14 @@ async def handle_payment_selection(
         await state.clear()
 
     elif method == PaymentMethod.PERFECT_MONEY:
+        if init_res.status == "FAILED" or not init_res.redirect_url:
+            await callback.message.answer(
+                f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه پرفکت مانی.'}",
+                parse_mode="HTML",
+            )
+            await callback.answer()
+            return
+
         pm_account = getattr(settings, "PERFECT_MONEY_ACCOUNT", "U12345678")
         rate = getattr(settings, "PERFECT_MONEY_USD_RATE", 70000)
         usd_amount = round(payment.amount_toman / rate, 2)
@@ -637,6 +674,7 @@ async def handle_payment_selection(
                 f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه بین‌المللی استرایپ.'}",
                 parse_mode="HTML",
             )
+            await callback.answer()
             return
 
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -653,7 +691,10 @@ async def handle_payment_selection(
         )
         await state.clear()
 
-    await callback.answer()
+    try:
+        await callback.answer()
+    except Exception:
+        pass
 
 
 @router.callback_query(F.data.startswith("copy_card:"))
@@ -679,12 +720,17 @@ async def send_crypto_instructions(
 
     if network.lower() in ("bep20", "bsc", "bep-20"):
         net_title = "BEP-20 (BSC)"
-        wallet_addr = settings.CRYPTO_WALLET_BEP20 or "0x587EF4ea392c6947688533fb0550Bae94B8f0E8a"
+        wallet_addr = (settings.CRYPTO_WALLET_BEP20 or "").strip()
         net_alert = "⚠️ <b>توجه مهم:</b> لطفاً انتقال را دقیقاً بر روی شبکه <b>BEP-20 (Binance Smart Chain / BSC)</b> انجام دهید."
     else:
         net_title = "TRC-20 (Tron)"
-        wallet_addr = settings.CRYPTO_WALLET_TRC20 or "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+        wallet_addr = (settings.CRYPTO_WALLET_TRC20 or "").strip()
         net_alert = "⚠️ <b>توجه مهم:</b> لطفاً انتقال را دقیقاً بر روی شبکه <b>TRC-20 (Tron)</b> انجام دهید."
+
+    if not wallet_addr:
+        await state.clear()
+        await callback.message.edit_text("⚠️ آدرس کیف پول این شبکه هنوز توسط مدیریت تنظیم نشده است. لطفاً روش پرداخت دیگری انتخاب نمایید.")
+        return
 
     qr_buf = generate_qr_buffer(wallet_addr)
     qr_file = BufferedInputFile(qr_buf.getvalue(), filename=f"usdt_{network.lower()}_qr.png")
@@ -719,16 +765,22 @@ async def send_crypto_instructions(
 async def handle_crypto_network_selection(
     callback: CallbackQuery,
     state: FSMContext,
+    db_user: User,
     db_session: AsyncSession,
 ):
     parts = callback.data.split(":")
-    payment_id = uuid.UUID(parts[1])
-    order_id = uuid.UUID(parts[2])
+    if len(parts) < 4:
+        return await callback.answer("درخواست نامعتبر است.", show_alert=True)
+    try:
+        payment_id = uuid.UUID(parts[1])
+        order_id = uuid.UUID(parts[2])
+    except ValueError:
+        return await callback.answer("شناسه پرداخت نامعتبر است.", show_alert=True)
     network = parts[3]
 
     payment = await db_session.get(Payment, payment_id)
-    if not payment:
-        await callback.answer("پرداخت یافت نشد.", show_alert=True)
+    if not payment or payment.user_id != db_user.id or payment.status != PaymentStatus.PENDING:
+        await callback.answer("پرداخت معتبر در انتظار تایید یافت نشد یا دسترسی غیرمجاز است.", show_alert=True)
         return
 
     await send_crypto_instructions(
@@ -778,6 +830,8 @@ async def handle_card_receipt_photo(
     if payment_id_str:
         try:
             payment = await db_session.get(Payment, uuid.UUID(payment_id_str))
+            if payment and (payment.user_id != db_user.id or payment.status != PaymentStatus.PENDING):
+                payment = None
         except Exception:
             payment = None
 
@@ -843,8 +897,10 @@ async def handle_card_receipt_photo(
             return await message.answer("⚠️ حجم فایل ارسالی بیش از حد مجاز (۱۵ مگابایت) است.")
         file_id = doc.file_id
     elif message.text:
+        txid_val = (message.text or "").strip()
+        if not txid_val:
+            return await message.answer("⚠️ لطفاً تصویر فیش یا کد هش تراکنش خود را ارسال فرمایید.")
         is_text_txid = True
-        txid_val = message.text.strip()
     else:
         return await message.answer("⚠️ لطفاً تصویر فیش یا کد هش تراکنش خود را ارسال فرمایید.")
 

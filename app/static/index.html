@@ -4,9 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>VPN Private - پنل مدیریت و کاربری</title>
-  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap');
+    :root {
+      --background: #020617;
+      --foreground: #f1f5f9;
+      --card: rgba(15, 23, 42, 0.85);
+      --border: #1e293b;
+      --muted-foreground: #94a3b8;
+    }
     body, * {
       font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     }
@@ -729,8 +736,9 @@
 
     // Add Admin ID Interactive
     function addAdminInteractive() {
-      const newAdminId = prompt("لطفاً شناسه عددی تلگرام (Telegram User ID) ادمین جدید را وارد نمایید (مثال: 582910444):", "582910444");
-      if (newAdminId && !isNaN(newAdminId) && parseInt(newAdminId) > 0) {
+      const rawAdminId = prompt("لطفاً شناسه عددی تلگرام (Telegram User ID) ادمین جدید را وارد نمایید (مثال: 582910444):", "582910444");
+      const parsedId = rawAdminId ? parseInt(rawAdminId.trim(), 10) : NaN;
+      if (rawAdminId && /^\d+$/.test(rawAdminId.trim()) && parsedId > 0) {
         const container = document.getElementById('admin-whitelist-container');
         const newCard = document.createElement('div');
         newCard.className = "bg-[#121922] p-2 rounded-xl border border-emerald-500/50 flex items-center justify-between animate-pulse";
@@ -738,7 +746,7 @@
           <div class="flex items-center gap-2">
             <span class="text-emerald-400">✨</span>
             <div>
-              <span class="font-mono text-white text-[11px] font-bold">${newAdminId}</span>
+              <span class="font-mono text-white text-[11px] font-bold" dir="ltr">${parsedId}</span>
               <span class="text-[9px] text-emerald-400 block">ادمین جدید (ارتقا یافته از بات)</span>
             </div>
           </div>
@@ -746,7 +754,7 @@
         `;
         container.appendChild(newCard);
         setTimeout(() => newCard.classList.remove('animate-pulse'), 1500);
-        showToast(`کاربر با شناسه ${newAdminId} به عنوان ادمین اضافه شد و پنل برای او باز شد!`);
+        showToast(`کاربر با شناسه ${parsedId} به عنوان ادمین اضافه شد و پنل برای او باز شد!`);
       }
     }
 

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import logging
 from sqlalchemy import select, and_
 from app.workers.celery_app import celery_app
-from app.database.session import AsyncSessionLocal
+from app.database.session import AsyncSessionLocal, engine
 from app.database.models.panel import Panel, Inbound
 from app.database.models.subscription import Subscription
 from app.database.models.user import User
@@ -121,7 +121,7 @@ async def _async_sync_all_traffic():
             adapter = ThreeXUIPanelAdapter(client)
 
             try:
-                # Fetch live inbound client list from 3X-UI to detect clients deleted directly on panel
+                # Fetch live inbound client/peer/user list from panel to detect missing Xray clients safely
                 live_client_uuids = set()
                 live_client_emails = set()
                 live_client_sub_ids = set()
@@ -130,17 +130,21 @@ async def _async_sync_all_traffic():
                     remote_inbounds = await adapter.list_inbounds()
                     if remote_inbounds:
                         for rinb in remote_inbounds:
-                            clients_arr = (rinb.settings or {}).get("clients")
-                            if isinstance(clients_arr, list):
-                                has_live_roster = True
-                                for c_obj in clients_arr:
-                                    if isinstance(c_obj, dict):
-                                        if c_obj.get("id"):
-                                            live_client_uuids.add(str(c_obj["id"]).strip())
-                                        if c_obj.get("email"):
-                                            live_client_emails.add(str(c_obj["email"]).strip().lower())
-                                        if c_obj.get("subId"):
-                                            live_client_sub_ids.add(str(c_obj["subId"]).strip())
+                            rinb_settings = rinb.settings or {}
+                            for list_key in ("clients", "peers", "users"):
+                                entries = rinb_settings.get(list_key)
+                                if isinstance(entries, list):
+                                    has_live_roster = True
+                                    for c_obj in entries:
+                                        if isinstance(c_obj, dict):
+                                            for id_key in ("id", "publicKey", "public_key", "privateKey", "private_key"):
+                                                if c_obj.get(id_key):
+                                                    live_client_uuids.add(str(c_obj[id_key]).strip())
+                                            for email_key in ("email", "username", "name", "comment", "cn", "commonName"):
+                                                if c_obj.get(email_key):
+                                                    live_client_emails.add(str(c_obj[email_key]).strip().lower())
+                                            if c_obj.get("subId"):
+                                                live_client_sub_ids.add(str(c_obj["subId"]).strip())
                 except Exception as roster_err:
                     logger.debug(f"Could not fetch live inbound client roster on {panel.name}: {roster_err}")
 
@@ -152,19 +156,22 @@ async def _async_sync_all_traffic():
                 )
                 subs = list(subs_res.scalars().all())
 
+                _standard_xray_protocols = {"vless", "vmess", "trojan", "shadowsocks"}
                 for sub in subs:
                     try:
-                        if has_live_roster:
+                        proto_lower = (sub.protocol or "").strip().lower()
+                        if has_live_roster and proto_lower in _standard_xray_protocols:
                             exists_on_panel = (
                                 (sub.client_uuid and sub.client_uuid.strip() in live_client_uuids)
                                 or (sub.client_email and sub.client_email.strip().lower() in live_client_emails)
                                 or (sub.subscription_token and sub.subscription_token.strip() in live_client_sub_ids)
                             )
                             if not exists_on_panel:
-                                logger.info(
-                                    f"Subscription {sub.client_email} ({sub.id}) no longer exists on 3X-UI panel {panel.name}. Removing from DB."
-                                )
-                                await session.delete(sub)
+                                if sub.status == SubscriptionStatus.ACTIVE:
+                                    logger.warning(
+                                        f"Subscription {sub.client_email} ({sub.id}) not found on panel {panel.name}. Marking SUSPENDED instead of deleting."
+                                    )
+                                    sub.status = SubscriptionStatus.SUSPENDED
                                 continue
 
                         stats = await adapter.get_client_traffic(sub.client_email)
@@ -241,10 +248,18 @@ async def _async_sync_all_traffic():
                 await client.close()
 
 
+async def _run_with_engine_cleanup(coro_fn):
+    """Run an async Celery task and dispose SQLAlchemy async engine before closing the event loop."""
+    try:
+        return await coro_fn()
+    finally:
+        await engine.dispose()
+
+
 @celery_app.task
 def sync_all_panels_traffic():
     """Celery entrypoint for traffic sync."""
-    asyncio.run(_async_sync_all_traffic())
+    asyncio.run(_run_with_engine_cleanup(_async_sync_all_traffic))
 
 
 async def _async_check_expired():
@@ -320,7 +335,7 @@ async def _async_check_expired():
 @celery_app.task
 def check_expired_subscriptions():
     """Celery entrypoint for expiration checks."""
-    asyncio.run(_async_check_expired())
+    asyncio.run(_run_with_engine_cleanup(_async_check_expired))
 
 
 async def _async_check_panels_health():
@@ -356,4 +371,4 @@ async def _async_check_panels_health():
 
 @celery_app.task
 def check_panels_health():
-    asyncio.run(_async_check_panels_health())
+    asyncio.run(_run_with_engine_cleanup(_async_check_panels_health))

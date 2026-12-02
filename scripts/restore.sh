@@ -80,12 +80,13 @@ if [[ "${BACKUP_FILE}" == *.sql.gz || "${BACKUP_FILE}" == *.sql ]]; then
 elif [[ "${BACKUP_FILE}" == *.db.gz || "${BACKUP_FILE}" == *.db || "${BACKUP_FILE}" == *.sqlite* ]]; then
     DB_TARGET="${SCRIPT_DIR}/vpn_private.db"
     echo "[$(date)] Restoring SQLite database to ${DB_TARGET}..."
+    rm -f "${DB_TARGET}-wal" "${DB_TARGET}-shm" "${DB_TARGET}-journal"
     if [[ "${BACKUP_FILE}" == *.gz ]]; then
         gunzip -c "${BACKUP_FILE}" > "${DB_TARGET}"
     else
         cp -f "${BACKUP_FILE}" "${DB_TARGET}"
     fi
-    chmod 644 "${DB_TARGET}"
+    chmod 600 "${DB_TARGET}"
 else
     echo "ERROR: Unknown backup file format: ${BACKUP_FILE}" >&2
     $DC start vpn-api vpn-bot || true

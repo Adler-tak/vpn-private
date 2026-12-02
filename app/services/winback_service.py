@@ -232,54 +232,59 @@ class WinbackService:
             else:
                 bot = bot_instance
 
-            webapp_url = get_effective_webapp_url()
-            inline_buttons = []
-            if webapp_url.startswith("https://") or "localhost" in webapp_url:
+            try:
+                webapp_url = get_effective_webapp_url()
+                inline_buttons = []
+                if webapp_url.startswith("https://") or "localhost" in webapp_url:
+                    inline_buttons.append([
+                        InlineKeyboardButton(text="🛍 تمدید فوری در مینی‌اپ", web_app=WebAppInfo(url=webapp_url))
+                    ])
                 inline_buttons.append([
-                    InlineKeyboardButton(text="🛍 تمدید فوری در مینی‌اپ", web_app=WebAppInfo(url=webapp_url))
+                    InlineKeyboardButton(text="🔄 تمدید اشتراک در ربات", callback_data="my_services_menu"),
+                    InlineKeyboardButton(text="🛒 خرید سرویس جدید", callback_data="buy_service"),
                 ])
-            inline_buttons.append([
-                InlineKeyboardButton(text="🔄 تمدید اشتراک در ربات", callback_data="my_services_menu"),
-                InlineKeyboardButton(text="🛒 خرید سرویس جدید", callback_data="buy_service"),
-            ])
-            kb = InlineKeyboardMarkup(inline_keyboard=inline_buttons)
+                kb = InlineKeyboardMarkup(inline_keyboard=inline_buttons)
 
-            for user in targeted_users:
-                try:
-                    safe_name = html.escape(user.first_name or "کاربر گرامی")
-                    msg_text = (
-                        f"👋 <b>سلام {safe_name} عزیز، دلمان برایتان تنگ شده! 💚</b>\n\n"
-                        f"متوجه شدیم مدتی است اشتراک VPN شما به پایان رسیده است.\n"
-                        f"برای اینکه مجدداً بدون دغدغه فیلترینگ و با نهایت سرعت به اینترنت آزاد متصل شوید، "
-                        f"یک <b>هدیه ویژه {discount_percent}٪ تخفیف اختصاصی</b> برای شما فعال کردیم:\n\n"
-                        f"🎟 <b>کد تخفیف اختصاصی:</b> <code>{coupon_code}</code>\n"
-                        f"⏳ <b>مهلت استفاده:</b> فقط تا ۴۸ ساعت آینده\n\n"
-                        f"جهت فعال‌سازی و تمدید آنی، از دکمه‌های زیر استفاده فرمایید: 👇"
-                    )
+                for user in targeted_users:
+                    try:
+                        safe_name = html.escape(user.first_name or "کاربر گرامی")
+                        msg_text = (
+                            f"👋 <b>سلام {safe_name} عزیز، دلمان برایتان تنگ شده! 💚</b>\n\n"
+                            f"متوجه شدیم مدتی است اشتراک VPN شما به پایان رسیده است.\n"
+                            f"برای اینکه مجدداً بدون دغدغه فیلترینگ و با نهایت سرعت به اینترنت آزاد متصل شوید، "
+                            f"یک <b>هدیه ویژه {discount_percent}٪ تخفیف اختصاصی</b> برای شما فعال کردیم:\n\n"
+                            f"🎟 <b>کد تخفیف اختصاصی:</b> <code>{coupon_code}</code>\n"
+                            f"⏳ <b>مهلت استفاده:</b> فقط تا ۴۸ ساعت آینده\n\n"
+                            f"جهت فعال‌سازی و تمدید آنی، از دکمه‌های زیر استفاده فرمایید: 👇"
+                        )
 
-                    await bot.send_message(
-                        chat_id=user.telegram_id,
-                        text=msg_text,
-                        reply_markup=kb,
-                        parse_mode="HTML",
-                    )
+                        await bot.send_message(
+                            chat_id=user.telegram_id,
+                            text=msg_text,
+                            reply_markup=kb,
+                            parse_mode="HTML",
+                        )
 
-                    # Log winback delivery
-                    log_entry = WinbackLog(
-                        user_id=user.id,
-                        telegram_id=user.telegram_id,
-                        coupon_code=coupon_code,
-                        sent_at=datetime.now(timezone.utc),
-                    )
-                    session.add(log_entry)
-                    sent_count += 1
-                except Exception as send_err:
-                    logger.warning(f"Failed to send winback message to telegram_id={user.telegram_id}: {send_err}")
-                    failed_count += 1
+                        # Log winback delivery
+                        log_entry = WinbackLog(
+                            user_id=user.id,
+                            telegram_id=user.telegram_id,
+                            coupon_code=coupon_code,
+                            sent_at=datetime.now(timezone.utc),
+                        )
+                        session.add(log_entry)
+                        sent_count += 1
+                    except Exception as send_err:
+                        logger.warning(f"Failed to send winback message to telegram_id={user.telegram_id}: {send_err}")
+                        failed_count += 1
 
-            await session.commit()
-            if bot_instance is None:
-                await bot.session.close()
+                await session.commit()
+            finally:
+                if bot_instance is None and bot is not None:
+                    try:
+                        await bot.session.close()
+                    except Exception:
+                        pass
 
         logger.info(
             f"Winback Campaign run: {len(targeted_users)} targeted, {sent_count} sent, {failed_count} failed (dry_run={dry_run})"

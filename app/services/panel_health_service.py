@@ -4,6 +4,7 @@ Alerts administrators via Telegram when Xray or panel errors persist across mult
 """
 import asyncio
 from datetime import datetime, timezone
+import hashlib
 import html
 import logging
 from typing import Any, Dict, List, Optional, Tuple
@@ -15,7 +16,7 @@ from aiogram import Bot
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from app.database.models.panel import Panel
-from app.integrations.xui.client import ThreeXUIClient
+from app.integrations.xui.client import ThreeXUIClient, normalize_panel_base_url
 from app.core.exceptions import PanelError, PanelAuthError
 from app.bot.notifications import notify_all_admins
 from app.services.settings_service import SettingsService
@@ -28,6 +29,7 @@ _panel_alert_cache: Dict[str, Dict[str, Any]] = {}
 
 # Reusable client session pool to avoid hammering /login on every single ping
 _panel_client_pool: Dict[str, ThreeXUIClient] = {}
+_panel_client_signatures: Dict[str, str] = {}
 
 
 class PanelHealthService:
@@ -43,6 +45,7 @@ class PanelHealthService:
         """Reset internal alert cache and client pool (used in unit tests)."""
         _panel_alert_cache.clear()
         _panel_client_pool.clear()
+        _panel_client_signatures.clear()
 
     @classmethod
     def get_monitoring_config(cls) -> Dict[str, int]:
@@ -55,12 +58,34 @@ class PanelHealthService:
         }
 
     @classmethod
-    def _get_or_create_client(cls, panel: Panel, timeout: float = 8.0) -> ThreeXUIClient:
-        """Get or initialize a pooled ThreeXUIClient for the panel to preserve authenticated sessions."""
+    def _build_panel_signature(cls, panel: Panel) -> str:
+        """Build a stable digest of normalized URL + credentials to detect panel config changes."""
+        uri_path = getattr(panel, "uri_path", None)
+        norm_url = normalize_panel_base_url(panel.base_url or "", uri_path=uri_path)
+        cred_material = "\x00".join([
+            norm_url,
+            str(panel.username or ""),
+            str(panel.password or ""),
+            str(panel.api_token or ""),
+            str(panel.login_secret or ""),
+        ])
+        return hashlib.sha256(cred_material.encode("utf-8")).hexdigest()
+
+    @classmethod
+    async def _get_or_create_client(cls, panel: Panel, timeout: float = 8.0) -> ThreeXUIClient:
+        """Get or initialize a pooled ThreeXUIClient keyed by panel ID and validated by normalized URL + credential digest."""
         key = str(panel.id)
+        sig = cls._build_panel_signature(panel)
         existing = _panel_client_pool.get(key)
-        if existing and existing.base_url == panel.base_url and existing.username == panel.username:
+        existing_sig = _panel_client_signatures.get(key)
+        if existing is not None and existing_sig == sig:
             return existing
+
+        if existing is not None:
+            try:
+                await existing.close()
+            except Exception as close_err:
+                logger.debug(f"Failed closing evicted pooled client for panel {key}: {close_err}")
 
         client = ThreeXUIClient(
             base_url=panel.base_url,
@@ -72,6 +97,7 @@ class PanelHealthService:
             timeout=timeout,
         )
         _panel_client_pool[key] = client
+        _panel_client_signatures[key] = sig
         return client
 
     @classmethod
@@ -89,7 +115,7 @@ class PanelHealthService:
             (is_healthy: bool, error_message: str, details: dict)
         """
         if use_pool:
-            client = cls._get_or_create_client(panel, timeout=timeout)
+            client = await cls._get_or_create_client(panel, timeout=timeout)
         else:
             client = ThreeXUIClient(
                 base_url=panel.base_url,

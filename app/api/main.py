@@ -313,13 +313,15 @@ def create_app() -> FastAPI:
             return HTMLResponse(content=webapp_html.read_text(encoding="utf-8"))
         return HTMLResponse("<h1>Telegram Mini App Loading...</h1>")
 
+    from app.api.auth import get_current_admin
+    from app.database.models.user import User
+
     @app.get("/admin/2fa/setup", include_in_schema=False)
     async def direct_admin_2fa_setup(
-        request: Request,
+        admin_user: User = Depends(get_current_admin),
         db: AsyncSession = Depends(get_db),
     ):
-        from app.api.routes.admin import setup_admin_2fa, get_optional_admin
-        admin_user = await get_optional_admin(request=request, auth_header=None, db=db)
+        from app.api.routes.admin import setup_admin_2fa
         return await setup_admin_2fa(regenerate=True, admin=admin_user, db=db)
 
     return app

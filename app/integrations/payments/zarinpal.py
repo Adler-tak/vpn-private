@@ -56,10 +56,14 @@ class ZarinpalGateway(BasePaymentGateway):
         async with httpx.AsyncClient(timeout=15.0) as client:
             try:
                 resp = await client.post(url, json=payload)
-                data = resp.json().get("data", {})
-                errors = resp.json().get("errors", {})
+                raw_json = resp.json() if resp.text else {}
+                res_json = raw_json if isinstance(raw_json, dict) else {}
+                raw_data = res_json.get("data")
+                raw_errors = res_json.get("errors")
+                data = raw_data if isinstance(raw_data, dict) else {}
+                errors = raw_errors if isinstance(raw_errors, dict) else {}
 
-                if resp.status_code == 200 and data.get("code") == 100:
+                if resp.status_code == 200 and data.get("code") == 100 and data.get("authority"):
                     authority = data["authority"]
                     redirect = f"{self.start_pay_url}/{authority}"
                     return PaymentInitResult(
@@ -68,7 +72,7 @@ class ZarinpalGateway(BasePaymentGateway):
                         redirect_url=redirect,
                         tracking_code=authority,
                         status="PENDING",
-                        raw_response=resp.json(),
+                        raw_response=res_json,
                     )
                 else:
                     msg = errors.get("message", "Error requesting Zarinpal payment")
@@ -77,7 +81,7 @@ class ZarinpalGateway(BasePaymentGateway):
                         payment_id=payment_id,
                         status="FAILED",
                         instructions=f"خطا در اتصال به درگاه زرین پال: {msg}",
-                        raw_response=resp.json(),
+                        raw_response=res_json,
                     )
             except Exception as e:
                 logger.error(f"Zarinpal request failed: {e}")
@@ -105,8 +109,12 @@ class ZarinpalGateway(BasePaymentGateway):
         async with httpx.AsyncClient(timeout=15.0) as client:
             try:
                 resp = await client.post(url, json=payload)
-                result = resp.json()
-                data = result.get("data", {})
+                raw_result = resp.json() if resp.text else {}
+                result = raw_result if isinstance(raw_result, dict) else {}
+                raw_data = result.get("data")
+                raw_errors = result.get("errors")
+                data = raw_data if isinstance(raw_data, dict) else {}
+                errors = raw_errors if isinstance(raw_errors, dict) else {}
                 code = data.get("code")
 
                 # 100 = First verification success, 101 = Already verified (idempotent)
@@ -123,7 +131,7 @@ class ZarinpalGateway(BasePaymentGateway):
                         raw_response=result,
                     )
                 else:
-                    msg = result.get("errors", {}).get("message", f"Verification failed with code {code}")
+                    msg = errors.get("message", f"Verification failed with code {code}")
                     return PaymentVerifyResult(
                         success=False,
                         error_message=msg,

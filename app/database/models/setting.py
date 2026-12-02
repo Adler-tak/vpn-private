@@ -23,4 +23,7 @@ class SystemSetting(Base):
     )
 
     def __repr__(self) -> str:
-        return f"<SystemSetting(key='{self.key}', category='{self.category}', value='{self.value}')>"
+        key_upper = str(self.key or "").upper()
+        sensitive_markers = ("PASSWORD", "SECRET", "TOKEN", "KEY", "HASH", "PASSPHRASE")
+        display_val = "***REDACTED***" if any(m in key_upper for m in sensitive_markers) else self.value
+        return f"<SystemSetting(key='{self.key}', category='{self.category}', value='{display_val}')>"

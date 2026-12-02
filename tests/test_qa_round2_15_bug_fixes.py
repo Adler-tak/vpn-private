@@ -180,18 +180,22 @@ async def test_bug2_miniapp_auth_and_ban_enforcement(db_session: AsyncSession, s
         await webapp_renew_subscription(req=req, authorization=None, x_telegram_init_data=None, db=db_session)
     assert exc1.value.status_code == 401
 
-    # 2. Banned user should be rejected (403)
-    req_banned = RenewWebRequest(subscription_id=str(sub.id), product_id=str(env["prod"].id), telegram_id=banned_user.telegram_id)
-    with pytest.raises(HTTPException) as exc2:
-        await webapp_renew_subscription(req=req_banned, authorization=None, x_telegram_init_data=None, db=db_session)
-    assert exc2.value.status_code == 403
-    assert "مسدود" in exc2.value.detail
+    bot_token = "123456:TEST-QA2-TOKEN"
+    banned_init = generate_test_init_data({"id": banned_user.telegram_id, "first_name": banned_user.first_name}, bot_token)
 
-    # 3. Emergency grace rejects banned user
-    eg_req = EmergencyGraceRequest(subscription_id=str(sub.id), telegram_id=banned_user.telegram_id)
-    with pytest.raises(HTTPException) as exc3:
-        await webapp_activate_emergency_grace(req=eg_req, authorization=None, x_telegram_init_data=None, db=db_session)
-    assert exc3.value.status_code == 403
+    with patch("app.api.routes.webapp._get_active_bot_token", new_callable=AsyncMock, return_value=bot_token):
+        # 2. Banned user should be rejected (403)
+        req_banned = RenewWebRequest(subscription_id=str(sub.id), product_id=str(env["prod"].id), telegram_id=banned_user.telegram_id)
+        with pytest.raises(HTTPException) as exc2:
+            await webapp_renew_subscription(req=req_banned, authorization=f"tma {banned_init}", x_telegram_init_data=None, db=db_session)
+        assert exc2.value.status_code == 403
+        assert "مسدود" in exc2.value.detail
+
+        # 3. Emergency grace rejects banned user
+        eg_req = EmergencyGraceRequest(subscription_id=str(sub.id), telegram_id=banned_user.telegram_id)
+        with pytest.raises(HTTPException) as exc3:
+            await webapp_activate_emergency_grace(req=eg_req, authorization=f"tma {banned_init}", x_telegram_init_data=None, db=db_session)
+        assert exc3.value.status_code == 403
 
 
 # -----------------------------------------------------------------------------
@@ -209,7 +213,11 @@ async def test_bug3_miniapp_purchase_single_wallet_debit(db_session: AsyncSessio
     from app.api.routes.webapp import webapp_purchase_subscription, PurchaseWebRequest
     req = PurchaseWebRequest(product_id=str(env["prod"].id), telegram_id=user.telegram_id)
 
-    with patch("app.modules.subscriptions.service.SubscriptionService.provision_subscription_for_order") as mock_prov:
+    bot_token = "123456:TEST-QA2-TOKEN"
+    init_data = generate_test_init_data({"id": user.telegram_id, "first_name": user.first_name}, bot_token)
+
+    with patch("app.api.routes.webapp._get_active_bot_token", new_callable=AsyncMock, return_value=bot_token), \
+         patch("app.modules.subscriptions.service.SubscriptionService.provision_subscription_for_order") as mock_prov:
         mock_prov.return_value = Subscription(
             id=uuid.uuid4(),
             user_id=user.id,
@@ -224,7 +232,7 @@ async def test_bug3_miniapp_purchase_single_wallet_debit(db_session: AsyncSessio
             expires_at=datetime.now(timezone.utc) + timedelta(days=30),
             status=SubscriptionStatus.ACTIVE,
         )
-        res = await webapp_purchase_subscription(req=req, authorization=None, x_telegram_init_data=None, db=db_session)
+        res = await webapp_purchase_subscription(req=req, authorization=f"tma {init_data}", x_telegram_init_data=None, db=db_session)
         assert res["success"] is True
 
         # Wallet must now have exactly 0, not negative
@@ -294,9 +302,12 @@ async def test_bug5_web_and_auto_renewal_panel_failure_handling(db_session: Asyn
     req = RenewWebRequest(subscription_id=str(sub.id), product_id=str(env["prod"].id), telegram_id=user.telegram_id)
 
     # 1. Web Renewal failure on panel unreachable
-    with patch("app.integrations.xui.adapter.ThreeXUIPanelAdapter.update_client", side_effect=Exception("3X-UI Unreachable")):
+    bot_token = "123456:TEST-QA2-TOKEN"
+    init_data = generate_test_init_data({"id": user.telegram_id, "first_name": user.first_name}, bot_token)
+    with patch("app.api.routes.webapp._get_active_bot_token", new_callable=AsyncMock, return_value=bot_token), \
+         patch("app.integrations.xui.adapter.ThreeXUIPanelAdapter.update_client", side_effect=Exception("3X-UI Unreachable")):
         with pytest.raises(HTTPException) as exc:
-            await webapp_renew_subscription(req=req, authorization=None, x_telegram_init_data=None, db=db_session)
+            await webapp_renew_subscription(req=req, authorization=f"tma {init_data}", x_telegram_init_data=None, db=db_session)
         assert exc.value.status_code == 502
         assert "خطا در برقراری ارتباط با سرور VPN" in exc.value.detail
 

@@ -102,6 +102,21 @@ _cache: Dict[str, str] = {}
 _cache_mtime: float = 0.0
 _last_db_mtime: float = 0.0
 _last_sync_check: float = 0.0
+_last_db_reload_ts: float = 0.0
+_BOT_TEXTS_TTL_SECONDS: float = 5.0
+
+
+def _get_db_and_wal_mtime() -> float:
+    """Return latest mtime across SQLite DB and WAL files."""
+    latest = 0.0
+    for base in (DB_FILE, APP_DIR / "vpn_private.db", Path("vpn_private.db")):
+        for p in (base, Path(f"{base}-wal")):
+            if p.exists():
+                try:
+                    latest = max(latest, os.path.getmtime(p))
+                except Exception:
+                    pass
+    return latest
 
 
 def _read_json_files() -> Dict[str, str]:
@@ -129,15 +144,29 @@ def _read_json_files() -> Dict[str, str]:
 
 
 def _write_json_files(texts: Dict[str, str]) -> None:
-    """Write texts to JSON files as local and volume backups."""
+    """Atomically write texts to JSON files as local and volume backups."""
+    import tempfile
     json_str = json.dumps(texts, ensure_ascii=False, indent=2)
     check_files = [BOT_TEXTS_FILE] if BOT_TEXTS_FILE not in (PRIMARY_BOT_TEXTS_FILE, DATA_BOT_TEXTS_FILE) else [PRIMARY_BOT_TEXTS_FILE, DATA_BOT_TEXTS_FILE]
     for f in check_files:
+        tmp_path: Optional[Path] = None
         try:
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(json_str, encoding="utf-8")
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{f.name}.", suffix=".tmp", dir=str(f.parent))
+            tmp_path = Path(tmp_name)
+            with os.fdopen(fd, "w", encoding="utf-8") as tmp_fp:
+                tmp_fp.write(json_str)
+                tmp_fp.flush()
+                os.fsync(tmp_fp.fileno())
+            os.replace(tmp_path, f)
+            tmp_path = None
         except Exception as e:
             logger.debug(f"Could not write {f}: {e}")
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 def _load_from_db() -> Dict[str, str]:
@@ -200,8 +229,8 @@ def _load_from_db() -> Dict[str, str]:
 
 
 def _load_texts() -> Dict[str, str]:
-    """Load texts from database with in-memory caching and cross-container mtime sync."""
-    global _cache, _cache_mtime, _last_db_mtime, _last_sync_check
+    """Load texts from database with in-memory caching, WAL-aware mtime sync, and bounded TTL fallback."""
+    global _cache, _cache_mtime, _last_db_mtime, _last_sync_check, _last_db_reload_ts
     now = time.monotonic()
 
     # Rate-limit disk/DB checks to once per second if cache is warm
@@ -209,34 +238,34 @@ def _load_texts() -> Dict[str, str]:
         return _cache
     _last_sync_check = now
 
-    # Determine DB mtime
-    db_mtime = 0.0
-    for p in (DB_FILE, APP_DIR / "vpn_private.db", Path("vpn_private.db")):
-        if p.exists():
-            try:
-                db_mtime = max(db_mtime, os.path.getmtime(p))
-            except Exception:
-                pass
+    # Determine DB + WAL mtime
+    db_mtime = _get_db_and_wal_mtime()
+    ttl_expired = (now - _last_db_reload_ts) >= _BOT_TEXTS_TTL_SECONDS
 
-    if _cache and db_mtime > 0 and db_mtime == _last_db_mtime:
+    if _cache and ((db_mtime > 0 and db_mtime == _last_db_mtime) or (db_mtime == 0 and not ttl_expired)):
         return _cache
 
     # 1. Primary: Load from DB
     db_texts = _load_from_db()
     if db_texts:
+        changed = db_texts != _cache
         _cache = db_texts
         _last_db_mtime = db_mtime
-        _write_json_files(_cache)
+        _last_db_reload_ts = now
+        if changed:
+            _write_json_files(_cache)
         return _cache
 
     # 2. Secondary: Fallback to JSON files
     json_texts = _read_json_files()
     if json_texts:
         _cache = {**{k: v["default"] for k, v in DEFAULT_BOT_TEXTS.items()}, **json_texts}
+        _last_db_reload_ts = now
         return _cache
 
     # 3. Default fallback
     _cache = {k: v["default"] for k, v in DEFAULT_BOT_TEXTS.items()}
+    _last_db_reload_ts = now
     return _cache
 
 
@@ -318,14 +347,9 @@ def update_bot_texts(texts: Dict[str, str]) -> Dict[str, str]:
     # 3. Write to JSON files for backup
     _write_json_files(_cache)
 
-    # Refresh DB mtime tracking
-    for p in (DB_FILE, APP_DIR / "vpn_private.db", Path("vpn_private.db")):
-        if p.exists():
-            try:
-                _last_db_mtime = os.path.getmtime(p)
-                break
-            except Exception:
-                pass
+    # Refresh DB/WAL mtime tracking
+    _last_db_mtime = _get_db_and_wal_mtime()
+    _last_db_reload_ts = time.monotonic()
 
     logger.info(f"Updated {len(clean)} bot texts in database and files.")
     return _cache

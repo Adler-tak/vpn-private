@@ -7,6 +7,7 @@ and container restart on restore.
 
 import io
 import os
+import re
 import json
 import shutil
 import socket
@@ -31,52 +32,40 @@ logger = logging.getLogger(__name__)
 XUI_DB_PATH = os.getenv("XUI_DB_PATH", "/etc/x-ui/x-ui.db")
 XUI_BACKUP_DIR = os.getenv("XUI_BACKUP_DIR", "/app/data/backups/xui")
 DOCKER_CONTAINER = os.getenv("XUI_CONTAINER_NAME", "3x")
+_CONTAINER_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]+$")
+
+
+def _is_valid_container_name(name: Optional[str]) -> bool:
+    return bool(name and _CONTAINER_NAME_RE.fullmatch(name))
 
 
 def get_active_xui_panels() -> List[Dict[str, Any]]:
     """
-    Loads active 3X-UI panel records from the VPN Private database (SQLite) and decrypts credentials.
-    Works synchronously from any thread (PIA/Windscribe worker threads or FastAPI endpoints).
+    Loads active 3X-UI panel records from the VPN Private database via ORM (SQLite & PostgreSQL)
+    and resolves credentials safely.
     """
-    from app.core.security import decrypt_credential
+    from sqlalchemy import select
+    from app.database.session import sync_session_factory
+    from app.database.models.panel import Panel
+
     panels: List[Dict[str, Any]] = []
-    candidate_dbs = [
-        "/app/vpn_private.db",
-        "/opt/vpn-private/vpn_private.db",
-        "./vpn_private.db",
-        "vpn_private.db",
-    ]
-    for db_file in candidate_dbs:
-        if os.path.isfile(db_file):
-            try:
-                conn = sqlite3.connect(db_file, timeout=10.0)
-                conn.row_factory = sqlite3.Row
-                rows = conn.execute(
-                    "SELECT id, name, base_url, username, password_encrypted, api_token_encrypted, login_secret_encrypted FROM panels WHERE is_active = 1"
-                ).fetchall()
-                if not rows:
-                    rows = conn.execute(
-                        "SELECT id, name, base_url, username, password_encrypted, api_token_encrypted, login_secret_encrypted FROM panels"
-                    ).fetchall()
-                conn.close()
-                for r in rows:
-                    d = dict(r)
-                    pwd_enc = d.get("password_encrypted") or ""
-                    tok_enc = d.get("api_token_encrypted") or ""
-                    sec_enc = d.get("login_secret_encrypted") or ""
-                    panels.append({
-                        "id": d.get("id"),
-                        "name": d.get("name"),
-                        "base_url": d.get("base_url"),
-                        "username": d.get("username"),
-                        "password": decrypt_credential(pwd_enc) if pwd_enc else "",
-                        "api_token": decrypt_credential(tok_enc) if tok_enc else "",
-                        "login_secret": decrypt_credential(sec_enc) if sec_enc else "",
-                    })
-                if panels:
-                    return panels
-            except Exception as e:
-                logger.debug(f"Could not read panels from {db_file}: {e}")
+    try:
+        with sync_session_factory() as session:
+            rows = list(session.execute(select(Panel).where(Panel.is_active.is_(True))).scalars().all())
+            if not rows:
+                rows = list(session.execute(select(Panel)).scalars().all())
+            for p in rows:
+                panels.append({
+                    "id": p.id,
+                    "name": p.name,
+                    "base_url": p.base_url,
+                    "username": p.username,
+                    "password": p.password or "",
+                    "api_token": p.api_token or "",
+                    "login_secret": p.login_secret or "",
+                })
+    except Exception as e:
+        logger.debug(f"Could not read panels via ORM: {e}")
     return panels
 
 
@@ -142,6 +131,7 @@ def create_authenticated_xui_session(panel: Dict[str, Any]) -> Tuple[Optional[re
         logger.warning(f"3X-UI API login failed for {base_url}: {r.text[:200]}")
     except Exception as e:
         logger.warning(f"3X-UI API connection error for {base_url}: {e}")
+    sess.close()
     return None, base_url
 
 
@@ -278,40 +268,41 @@ def find_active_xui_container() -> Optional[str]:
         return configured if configured else None
 
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(5)
-        s.connect(sock_path)
-        s.sendall(b"GET /containers/json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        resp = HTTPResponse(s)
-        resp.begin()
-        if resp.status == 200:
-            body = resp.read().decode()
-            s.close()
-            containers = json.loads(body)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(5)
+            s.connect(sock_path)
+            s.sendall(b"GET /containers/json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            resp = HTTPResponse(s)
+            resp.begin()
+            if resp.status == 200:
+                body = resp.read().decode()
+                containers = json.loads(body)
 
-            # 1. Exact match for configured container name
-            if configured:
+                # 1. Exact match for configured container name
+                if configured and _is_valid_container_name(configured):
+                    for c in containers:
+                        for name in c.get("Names", []):
+                            if name.lstrip("/") == configured:
+                                return configured
+
+                # 2. Known standard container names
                 for c in containers:
                     for name in c.get("Names", []):
-                        if name.lstrip("/") == configured:
-                            return configured
+                        clean_name = name.lstrip("/").lower()
+                        if clean_name in ("3x", "x-ui", "3x-ui", "xui") or "3x-ui" in clean_name or "x-ui" in clean_name:
+                            raw_name = name.lstrip("/")
+                            if _is_valid_container_name(raw_name):
+                                return raw_name
 
-            # 2. Known standard container names
-            for c in containers:
-                for name in c.get("Names", []):
-                    clean_name = name.lstrip("/").lower()
-                    if clean_name in ("3x", "x-ui", "3x-ui", "xui") or "3x-ui" in clean_name or "x-ui" in clean_name:
-                        return name.lstrip("/")
-
-            # 3. Known standard images (mhsanaei/3x-ui, etc.)
-            for c in containers:
-                img = c.get("Image", "").lower()
-                if "3x-ui" in img or "x-ui" in img or "mhsanaei" in img:
-                    names = c.get("Names", [])
-                    if names:
-                        return names[0].lstrip("/")
-        else:
-            s.close()
+                # 3. Known standard images (mhsanaei/3x-ui, etc.)
+                for c in containers:
+                    img = c.get("Image", "").lower()
+                    if "3x-ui" in img or "x-ui" in img or "mhsanaei" in img:
+                        names = c.get("Names", [])
+                        if names:
+                            raw_name = names[0].lstrip("/")
+                            if _is_valid_container_name(raw_name):
+                                return raw_name
     except Exception as exc:
         logger.debug(f"Could not inspect running containers from Docker socket: {exc}")
 
@@ -420,6 +411,9 @@ def extract_db_from_docker_socket(target_path: Path, container_name: Optional[st
         return False
 
     c_name = container_name or find_active_xui_container() or globals().get("DOCKER_CONTAINER", "3x")
+    if not _is_valid_container_name(c_name):
+        logger.warning(f"Rejected invalid Docker container name for extraction: {c_name!r}")
+        return False
     candidate_paths = [
         "/etc/x-ui/x-ui.db",
         "/usr/local/x-ui/bin/x-ui.db",
@@ -428,26 +422,24 @@ def extract_db_from_docker_socket(target_path: Path, container_name: Optional[st
 
     for remote_path in candidate_paths:
         try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(15)
-            s.connect(sock_path)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(15)
+                s.connect(sock_path)
 
-            req = (
-                f"GET /containers/{c_name}/archive?path={remote_path} HTTP/1.1\r\n"
-                f"Host: localhost\r\n"
-                f"Connection: close\r\n\r\n"
-            )
-            s.sendall(req.encode())
+                req = (
+                    f"GET /containers/{c_name}/archive?path={remote_path} HTTP/1.1\r\n"
+                    f"Host: localhost\r\n"
+                    f"Connection: close\r\n\r\n"
+                )
+                s.sendall(req.encode())
 
-            resp = HTTPResponse(s)
-            resp.begin()
+                resp = HTTPResponse(s)
+                resp.begin()
 
-            if resp.status != 200:
-                s.close()
-                continue
+                if resp.status != 200:
+                    continue
 
-            body = resp.read()
-            s.close()
+                body = resp.read()
 
             if not body:
                 continue
@@ -483,6 +475,9 @@ def restore_db_to_docker_socket(source_path: Path, container_name: Optional[str]
     if not c_name:
         # Host mode does not need socket restore since local filesystem overwrite already updated the file
         return False
+    if not _is_valid_container_name(c_name):
+        logger.warning(f"Rejected invalid Docker container name for restore: {c_name!r}")
+        return False
 
     try:
         buf = io.BytesIO()
@@ -495,28 +490,29 @@ def restore_db_to_docker_socket(source_path: Path, container_name: Optional[str]
 
         tar_bytes = buf.getvalue()
 
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(20)
-        s.connect(sock_path)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(20)
+            s.connect(sock_path)
 
-        headers = (
-            f"PUT /containers/{c_name}/archive?path=/etc/x-ui HTTP/1.1\r\n"
-            f"Host: localhost\r\n"
-            f"Content-Length: {len(tar_bytes)}\r\n"
-            f"Content-Type: application/x-tar\r\n"
-            f"Connection: close\r\n\r\n"
-        )
-        s.sendall(headers.encode() + tar_bytes)
+            headers = (
+                f"PUT /containers/{c_name}/archive?path=/etc/x-ui HTTP/1.1\r\n"
+                f"Host: localhost\r\n"
+                f"Content-Length: {len(tar_bytes)}\r\n"
+                f"Content-Type: application/x-tar\r\n"
+                f"Connection: close\r\n\r\n"
+            )
+            s.sendall(headers.encode() + tar_bytes)
 
-        resp = HTTPResponse(s)
-        resp.begin()
-        success = (resp.status == 200)
-        s.close()
+            resp = HTTPResponse(s)
+            resp.begin()
+            success = (resp.status == 200)
+            status_code = resp.status
+            reason = resp.reason
         if success:
             logger.info(f"Successfully uploaded restored database to container {c_name} via Docker socket.")
             return True
         else:
-            logger.warning(f"Docker socket PUT archive failed with status: {resp.status} {resp.reason}")
+            logger.warning(f"Docker socket PUT archive failed with status: {status_code} {reason}")
     except Exception as exc:
         logger.warning(f"Failed to restore DB to docker socket: {exc}")
 
@@ -525,29 +521,43 @@ def restore_db_to_docker_socket(source_path: Path, container_name: Optional[str]
 
 def restart_3x_service() -> bool:
     """
-    Restarts 3X-UI whether it runs in a Docker container OR natively on the Host OS.
-    1. If a Docker container is detected, restarts the container via Docker Engine API.
-    2. If running natively on Host OS, executes systemctl restart x-ui on host.
+    Restarts 3X-UI safely using only:
+    1. Official 3X-UI REST API (`/panel/api/server/restartXrayService`)
+    2. Direct Docker container restart when a validated container name is detected.
+    Never spawns privileged containers or chroots into the host.
     """
-    container_name = find_active_xui_container()
+    # Mode 1: Official 3X-UI API restart
+    for panel in get_active_xui_panels():
+        sess, base_url = create_authenticated_xui_session(panel)
+        if not sess:
+            continue
+        try:
+            r_rst = sess.post(f"{base_url}/panel/api/server/restartXrayService", timeout=20)
+            if r_rst.status_code == 200 and r_rst.json().get("success"):
+                logger.info(f"Restarted Xray service via 3X-UI API on panel {panel.get('name')}.")
+                return True
+        except Exception as e:
+            logger.warning(f"3X-UI API restart failed on {panel.get('name')}: {e}")
+        finally:
+            sess.close()
 
-    # Mode 1: Docker Container Mode
-    if container_name:
+    # Mode 2: Direct Docker Container Restart (strictly validated container name)
+    container_name = find_active_xui_container()
+    if container_name and _is_valid_container_name(container_name):
         logger.info(f"Restarting 3X-UI Docker container: '{container_name}'...")
         if os.path.exists("/var/run/docker.sock"):
             try:
-                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s.settimeout(15)
-                s.connect("/var/run/docker.sock")
-                req = f"POST /containers/{container_name}/restart HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-                s.sendall(req.encode())
-                resp = b""
-                while True:
-                    chunk = s.recv(4096)
-                    if not chunk:
-                        break
-                    resp += chunk
-                s.close()
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.settimeout(15)
+                    s.connect("/var/run/docker.sock")
+                    req = f"POST /containers/{container_name}/restart HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                    s.sendall(req.encode())
+                    resp = b""
+                    while True:
+                        chunk = s.recv(4096)
+                        if not chunk:
+                            break
+                        resp += chunk
                 if b"204 No Content" in resp or b"200 OK" in resp:
                     logger.info(f"Successfully restarted container '{container_name}' via unix socket.")
                     return True
@@ -561,90 +571,7 @@ def restart_3x_service() -> bool:
         except Exception as e:
             logger.error(f"Failed to restart container '{container_name}' via CLI: {e}")
 
-    # Mode 2: Native Host OS Mode (systemctl / host runner)
-    logger.info("3X-UI is running natively on Host OS. Executing host service restart...")
-    sock_path = "/var/run/docker.sock"
-    if os.path.exists(sock_path):
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(15)
-            s.connect(sock_path)
-            payload = {
-                "Image": "adprivate/vpn-private:latest",
-                "Cmd": [
-                    "chroot", "/host", "sh", "-c",
-                    "systemctl restart x-ui 2>/dev/null || systemctl restart 3x-ui 2>/dev/null || /usr/local/x-ui/x-ui restart 2>/dev/null || service x-ui restart 2>/dev/null || true"
-                ],
-                "HostConfig": {
-                    "Privileged": True,
-                    "PidMode": "host",
-                    "Binds": ["/:/host:ro"]
-                }
-            }
-            b_bytes = json.dumps(payload).encode()
-            req = (
-                f"POST /containers/create HTTP/1.1\r\n"
-                f"Host: localhost\r\n"
-                f"Content-Type: application/json\r\n"
-                f"Content-Length: {len(b_bytes)}\r\n\r\n"
-            ).encode() + b_bytes
-            s.sendall(req)
-            resp = HTTPResponse(s)
-            resp.begin()
-            create_status = resp.status
-            create_body = resp.read().decode()
-            s.close()
-
-            if create_status == 201:
-                cid = json.loads(create_body)["Id"]
-
-                s2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s2.settimeout(15)
-                s2.connect(sock_path)
-                s2.sendall(f"POST /containers/{cid}/start HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
-                r2 = HTTPResponse(s2)
-                r2.begin()
-                r2.read()
-                s2.close()
-
-                s3 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s3.settimeout(15)
-                s3.connect(sock_path)
-                s3.sendall(f"POST /containers/{cid}/wait HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
-                r3 = HTTPResponse(s3)
-                r3.begin()
-                r3.read()
-                s3.close()
-
-                s4 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s4.settimeout(10)
-                s4.connect(sock_path)
-                s4.sendall(f"DELETE /containers/{cid}?force=true HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
-                r4 = HTTPResponse(s4)
-                r4.begin()
-                r4.read()
-                s4.close()
-
-                logger.info("Successfully restarted host 3X-UI service via Docker host executor.")
-                return True
-        except Exception as e:
-            logger.warning(f"Host restart via Docker socket failed: {e}")
-
-    for cmd in [
-        ["systemctl", "restart", "x-ui"],
-        ["systemctl", "restart", "3x-ui"],
-        ["/usr/local/x-ui/x-ui", "restart"],
-        ["service", "x-ui", "restart"],
-    ]:
-        try:
-            res = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
-            if res.returncode == 0:
-                logger.info(f"Successfully restarted host 3X-UI via {' '.join(cmd)}")
-                return True
-        except Exception:
-            continue
-
-    logger.warning("Could not restart 3X-UI: neither container nor host service restart succeeded.")
+    logger.warning("Could not restart 3X-UI via API or direct container restart.")
     return False
 
 

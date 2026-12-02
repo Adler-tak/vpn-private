@@ -6,6 +6,7 @@ Includes background thread runner and concurrency locking to prevent HTTP timeou
 """
 
 import os
+import re
 import sys
 import json
 import time
@@ -32,6 +33,7 @@ logger = logging.getLogger(__name__)
 DB_PATH = os.getenv("XUI_DB_PATH", "/etc/x-ui/x-ui.db")
 BAK_PATH = os.getenv("XUI_BAK_PATH", "/etc/x-ui/x-ui.db.bak")
 DOCKER_CONTAINER = os.getenv("XUI_CONTAINER_NAME", "3x")
+_CONTAINER_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]+$")
 
 STATIC_CLIENT_SECRET = "952b4412f002315aa50751032fcaab03"
 WINDSCRIBE_SESSION_URL = "https://api.windscribe.com/Session"
@@ -626,7 +628,6 @@ class WindscribeSyncService:
                 or "two-factor" in err_text
             )
             if not otp_code and requires_2fa:
-                cls.save_credentials(username=username, password=password)
                 return {
                     "status": "2fa_required",
                     "message": "کد تایید دو مرحله‌ای الزامی است",
@@ -679,18 +680,16 @@ class WindscribeSyncService:
         )
 
         if not otp_code and is_2fa_error:
-            cls.save_credentials(username=username, password=password)
             return {
                 "status": "2fa_required",
                 "message": "کد تایید دو مرحله‌ای الزامی است",
             }
 
         if res.status_code == 429 or err_json.get("errorCode") == 707:
-            cls.save_credentials(username=username, password=password)
             return {
-                "status": "authenticated",
+                "status": "error",
                 "rate_limited": True,
-                "message": "اطلاعات اکانت ذخیره شد. سرور Windscribe درخواست لاگین جدید را موقتاً محدود (Rate Limit) کرده، اما کلیدهای WireGuard اکانت شما فعال است و می‌توانید مستقیماً دکمه «همگام‌سازی نودهای WD» را بزنید.",
+                "message": "سرور Windscribe درخواست لاگین جدید را موقتاً محدود (Rate Limit) کرده است. اطلاعات تایید نشد و ذخیره نگردید؛ لطفاً بعداً تلاش کنید یا کلیدهای WireGuard را مستقیماً وارد نمایید.",
             }
 
         return {
@@ -711,7 +710,7 @@ class WindscribeSyncService:
         return TARGET_BALANCERS
 
     @classmethod
-    def fetch_candidate_nodes(cls) -> Dict[str, List[Dict[str, Any]]]:
+    def fetch_candidate_nodes(cls, active_balancers: Optional[List[str]] = None) -> Dict[str, List[Dict[str, Any]]]:
         """
         Fetches candidate Windscribe WireGuard nodes:
         1. Queries official server list: https://assets.windscribe.com/serverlist/mob-v2/1
@@ -719,7 +718,8 @@ class WindscribeSyncService:
         Groups nodes by target balancers: DE, US-BL, NL, FR, ITALY, UK, SE, NO, PL, DK, TR, etc.
         All nodes formatted with prefix `wd-<country>-<city>`.
         """
-        active_balancers = cls.get_target_balancers()
+        if active_balancers is None:
+            active_balancers = cls.get_target_balancers()
         nodes_by_balancer: Dict[str, List[Dict[str, Any]]] = {b: [] for b in active_balancers}
         seen_ips = set()
 
@@ -866,29 +866,33 @@ class WindscribeSyncService:
     @staticmethod
     def restart_3x_container() -> bool:
         """Restarts 3X-UI container via docker socket or docker CLI."""
+        container_name = os.getenv("XUI_CONTAINER_NAME", DOCKER_CONTAINER)
+        if not container_name or not _CONTAINER_NAME_RE.fullmatch(container_name):
+            logger.error(f"Refusing to restart invalid Docker container name: {container_name!r}")
+            return False
+
         if os.path.exists("/var/run/docker.sock"):
             try:
-                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s.settimeout(12.0)
-                s.connect("/var/run/docker.sock")
-                req = f"POST /containers/{DOCKER_CONTAINER}/restart HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-                s.sendall(req.encode())
-                resp = b""
-                while True:
-                    chunk = s.recv(4096)
-                    if not chunk:
-                        break
-                    resp += chunk
-                s.close()
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.settimeout(12.0)
+                    s.connect("/var/run/docker.sock")
+                    req = f"POST /containers/{container_name}/restart HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                    s.sendall(req.encode())
+                    resp = b""
+                    while True:
+                        chunk = s.recv(4096)
+                        if not chunk:
+                            break
+                        resp += chunk
                 if b"204 No Content" in resp or b"200 OK" in resp:
-                    logger.info(f"Restarted container {DOCKER_CONTAINER} via unix socket.")
+                    logger.info(f"Restarted container {container_name} via unix socket.")
                     return True
             except Exception as e:
                 logger.warning(f"Socket restart failed: {e}")
 
         try:
-            subprocess.run(["docker", "restart", DOCKER_CONTAINER], check=True, timeout=20)
-            logger.info(f"Restarted container {DOCKER_CONTAINER} via docker CLI.")
+            subprocess.run(["docker", "restart", container_name], check=True, timeout=20)
+            logger.info(f"Restarted container {container_name} via docker CLI.")
             return True
         except Exception as e:
             logger.error(f"Failed to restart container via CLI: {e}")
@@ -922,7 +926,8 @@ class WindscribeSyncService:
                         "status": "2fa_required",
                     }
 
-        nodes_by_balancer = cls.fetch_candidate_nodes()
+        active_balancers = list(cls.get_target_balancers())
+        nodes_by_balancer = cls.fetch_candidate_nodes(active_balancers=active_balancers)
         all_candidate_nodes = []
         for n_list in nodes_by_balancer.values():
             all_candidate_nodes.extend(n_list)
@@ -956,6 +961,11 @@ class WindscribeSyncService:
 
         # WireGuard keys resolution
         secret_key, address_list, default_server_pubkey, preshared_key, remote_dns_list = cls.get_wireguard_keys()
+        if not secret_key:
+            return {
+                "success": False,
+                "error": "کلید خصوصی WireGuard وینداسکرایب تنظیم نشده است. لطفاً ابتدا کلید WireGuard معتبر وارد نمایید.",
+            }
 
         # Existing outbounds handling: Remove ONLY wd- outbounds, preserving pia- and manual outbounds
         existing_outbounds = cfg.get("outbounds", [])
@@ -963,7 +973,6 @@ class WindscribeSyncService:
         used_tags = {o.get("tag") for o in clean_outbounds if "tag" in o}
 
         all_new_outbounds = []
-        active_balancers = cls.get_target_balancers()
         registered_by_balancer: Dict[str, List[str]] = {b: [] for b in active_balancers}
 
         # 3. Generate WireGuard Outbounds with prefix `wd-`
@@ -1006,7 +1015,7 @@ class WindscribeSyncService:
                 "windscribeHostname": node.get("hostname", ""),
             }
             all_new_outbounds.append(outbound)
-            registered_by_balancer[b_tag].append(unique_tag)
+            registered_by_balancer.setdefault(b_tag, []).append(unique_tag)
 
         total_live = len(all_new_outbounds)
         if total_live == 0:

@@ -24,11 +24,12 @@ class UserAuthMiddleware(BaseMiddleware):
 
         # Extract referral argument if message is /start <ref_code>
         referrer_code = None
-        if isinstance(event, Message) and event.text and event.text.startswith("/start"):
-            parts = event.text.split(maxsplit=1)
+        msg = event if isinstance(event, Message) else getattr(event, "message", None)
+        if msg and getattr(msg, "text", None) and msg.text.startswith("/start"):
+            parts = msg.text.split(maxsplit=1)
             if len(parts) > 1:
                 arg = parts[1].strip()
-                if not (arg.startswith("v_") or arg.startswith("v-")):
+                if arg.lower() != "wallet" and not arg.startswith(("v_", "v-", "g_", "gift_", "gift-")):
                     referrer_code = arg
 
         async with AsyncSessionLocal() as session:

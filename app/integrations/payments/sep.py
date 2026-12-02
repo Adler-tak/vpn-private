@@ -106,17 +106,47 @@ class SEPGateway(BasePaymentGateway):
         async with httpx.AsyncClient(timeout=20.0) as client:
             try:
                 resp = await client.post(self.VERIFY_URL, json=payload)
-                data = resp.json() if resp.status_code == 200 else {}
-                
-                # ResultCode: 0 is Success in modern REST, or positive integer == amount_irr
+                raw = resp.json() if resp.status_code == 200 and resp.text else {}
+                data = raw if isinstance(raw, dict) else {}
+
+                # ResultCode: 0 with Success=True in modern REST, or exact positive verified amount_irr
                 result_code = data.get("ResultCode")
-                is_success = data.get("Success") is True or result_code == 0 or result_code == amount_irr
-                
-                tx_detail = data.get("TransactionDetail") or {}
+                is_success = (
+                    (data.get("Success") is True and result_code == 0)
+                    or (
+                        isinstance(result_code, int)
+                        and not isinstance(result_code, bool)
+                        and result_code > 0
+                        and result_code == amount_irr
+                    )
+                )
+
+                tx_detail = data.get("TransactionDetail") if isinstance(data.get("TransactionDetail"), dict) else {}
                 masked_pan = tx_detail.get("MaskedPan") or data.get("StrCardNoMask") or ""
                 final_ref = str(tx_detail.get("RefNum") or ref_num)
 
                 if is_success:
+                    # Verify reported amounts in TransactionDetail whenever present
+                    for amt_key in ("OrginalAmount", "OriginalAmount", "AffectiveAmount"):
+                        reported_amt = tx_detail.get(amt_key)
+                        if reported_amt is not None:
+                            try:
+                                if int(reported_amt) != amount_irr:
+                                    logger.warning(
+                                        f"SEP amount mismatch ({amt_key}): expected={amount_irr}, got={reported_amt}"
+                                    )
+                                    return PaymentVerifyResult(
+                                        success=False,
+                                        error_message="مبلغ تاییدشده توسط درگاه سامان با مبلغ سفارش مطابقت ندارد.",
+                                        raw_response=data,
+                                    )
+                            except (TypeError, ValueError):
+                                return PaymentVerifyResult(
+                                    success=False,
+                                    error_message="مبلغ بازگشتی از درگاه سامان نامعتبر است.",
+                                    raw_response=data,
+                                )
+
                     return PaymentVerifyResult(
                         success=True,
                         amount_irr=amount_irr,

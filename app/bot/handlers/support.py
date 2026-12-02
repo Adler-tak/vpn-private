@@ -79,7 +79,12 @@ async def start_ticket_creation(callback: CallbackQuery, state: FSMContext):
 
 @router.message(SupportTicketState.entering_subject)
 async def handle_ticket_subject(message: Message, state: FSMContext):
-    subject = message.text.strip()
+    subject = (message.text or "").strip()
+    if not subject:
+        return await message.answer(
+            "⚠️ لطفاً عنوان تیکت خود را به صورت متن ارسال فرمایید:",
+            parse_mode="HTML",
+        )
     await state.update_data(subject=subject)
     await state.set_state(SupportTicketState.entering_message)
     await message.answer(
@@ -234,7 +239,7 @@ async def process_admin_ticket_reply_input(
             logger.warning(f"Failed to record admin reply in DB: {e_db}")
 
     safe_reply_content = html.escape(reply_content)
-    ticket_label = f" به تیکت #{tid_match.group(1).lower()[:6]}" if tid_match else ""
+    ticket_label = f" به تیکت #{ticket_id_str[:6].lower()}" if ticket_id_str else ""
     customer_msg = (
         f"🎧 <b>پاسخ پشتیبانی VPN Private{ticket_label}:</b>\n\n"
         f"{safe_reply_content}\n\n"
@@ -303,11 +308,17 @@ async def handle_admin_ticket_reply(
     orig_text = reply.text or reply.caption or ""
 
     # Check if the replied message is a system notification containing a customer ID
-    match = re.search(r"شناسه\s*(?:کاربر|عددی|تلگرام)?\s*[:\s*`<code>]*(\d{5,15})", orig_text)
+    match = re.search(
+        r"شناسه\s*(?:کاربر|عددی(?:\s*(?:کاربر|\(Chat ID\)))?|مشتری|تلگرام)\s*[:\s*`<code>]*(\d{5,15})",
+        orig_text,
+        re.IGNORECASE,
+    )
     if not match:
-        match = re.search(r"(?:user[_\s]*id|tg[_\s]*id)\s*[:\s*`<code>]*(\d{5,15})", orig_text, re.IGNORECASE)
-    if not match:
-        match = re.search(r"\b(\d{7,15})\b", orig_text)
+        match = re.search(
+            r"(?:user[_\s]*id|tg[_\s]*id|chat[_\s]*id)\s*[:\s*`<code>]*(\d{5,15})",
+            orig_text,
+            re.IGNORECASE,
+        )
 
     if not match:
         # If admin replied to a ticket or alert message but ID couldn't be parsed

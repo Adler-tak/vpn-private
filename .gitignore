@@ -18,6 +18,9 @@ certs/
 
 # Local databases, dumps & backups
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite
 *.sqlite3
 vpn_private.db

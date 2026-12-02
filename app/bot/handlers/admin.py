@@ -42,6 +42,18 @@ def is_admin(user: User) -> bool:
     )
 
 
+def is_super_admin(user: User) -> bool:
+    if not user:
+        return False
+    admin_ids = getattr(settings, "ADMIN_TELEGRAM_IDS", [])
+    if isinstance(admin_ids, int):
+        admin_ids = [admin_ids]
+    return (
+        user.role in (UserRole.SUPER_ADMIN, "super_admin")
+        or user.telegram_id in admin_ids
+    )
+
+
 def generate_qr_buffer(content: str) -> io.BytesIO:
     qr = qrcode.QRCode(version=1, box_size=10, border=2)
     qr.add_data(content)
@@ -181,7 +193,10 @@ async def refresh_admin_dashboard(callback: CallbackQuery, db_user: User, db_ses
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         pass
-    await callback.answer("آمار به‌روزرسانی شد.")
+    try:
+        await callback.answer("آمار به‌روزرسانی شد.")
+    except Exception:
+        pass
 
 
 @router.callback_query(F.data == "admin_download_db_backup")
@@ -284,12 +299,11 @@ async def list_admin_panels(callback: CallbackQuery, db_user: User, db_session: 
             status_icon = "🟢 آنلاین (Xray فعال)" if p.is_healthy else "🔴 دارای خطا"
             active_icon = "✅ توزیع فعال" if p.is_active else "⏸ توزیع متوقف"
             inbounds_cnt = len(p.inbounds) if p.inbounds else 0
-            text += f"• <b>{p.name}</b> ➔ {status_icon} | {active_icon}\n"
-            text += f"  🔗 آدرس: <code>{p.base_url}</code>\n"
+            text += f"• <b>{html.escape(str(p.name or ''))}</b> ➔ {status_icon} | {active_icon}\n"
+            text += f"  🔗 آدرس: <code>{html.escape(str(p.base_url or ''))}</code>\n"
             text += f"  📡 اینباندها: <b>{inbounds_cnt} مورد</b>\n"
             if not p.is_healthy and p.error_message:
-                import html
-                clean_err_prev = html.escape(p.error_message[:70])
+                clean_err_prev = html.escape(str(p.error_message)[:70])
                 text += f"  ⚠️ <b>خطای Xray:</b> <code>{clean_err_prev}</code>\n"
             text += "\n"
 
@@ -315,7 +329,10 @@ async def list_admin_panels(callback: CallbackQuery, db_user: User, db_session: 
     except Exception as e:
         logger.warning(f"edit_text in list_admin_panels failed: {e}")
         await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
+    try:
+        await callback.answer()
+    except Exception:
+        pass
 
 
 @router.callback_query(F.data == "admin_prompt_add_panel")
@@ -368,7 +385,7 @@ async def process_panel_url(message: Message, state: FSMContext, db_user: User, 
 
     text = (
         "👤 <b>مرحله ۲ از ۴: نام کاربری (Username)</b>\n\n"
-        f"🌐 آدرس سرور ثبت شد: <code>{url}</code>\n\n"
+        f"🌐 آدرس سرور ثبت شد: <code>{html.escape(str(url))}</code>\n\n"
         "حالا لطفاً <b>نام کاربری ورود به پنل 3x-ui</b> را ارسال فرمایید:\n"
         "📌 <i>مثال:</i> <code>admin</code>"
     )
@@ -397,7 +414,7 @@ async def process_panel_username(message: Message, state: FSMContext, db_user: U
 
     text = (
         "🔑 <b>مرحله ۳ از ۴: کلمه عبور (Password)</b>\n\n"
-        f"👤 نام کاربری: <code>{username}</code>\n\n"
+        f"👤 نام کاربری: <code>{html.escape(str(username))}</code>\n\n"
         "حالا لطفاً <b>کلمه عبور (پسورد) ورود به پنل 3x-ui</b> را ارسال فرمایید:\n"
         "📌 <i>مثال:</i> <code>admin123</code>"
     )
@@ -605,8 +622,8 @@ async def _save_and_test_panel(
 
         result_text = (
             f"🎉 <b>پنل 3x-ui با موفقیت متصل و ثبت شد!</b>\n\n"
-            f"• نام پنل: <b>{panel.name}</b>\n"
-            f"• آدرس: <code>{panel.base_url}</code>\n"
+            f"• نام پنل: <b>{html.escape(str(panel.name or ''))}</b>\n"
+            f"• آدرس: <code>{html.escape(str(panel.base_url or ''))}</code>\n"
             f"• وضعیت: 🟢 <b>آنلاین و پایدار (v3.11)</b>\n"
             f"• تعداد اینباندهای فعال: <b>{saved_inbounds_count} اینباند</b>\n\n"
             f"این پنل هم‌اکنون به سیستم توزیع و فروش خودکار اکانت‌ها افزوده شد."
@@ -676,12 +693,12 @@ async def ping_all_panels(callback: CallbackQuery, db_user: User, db_session: As
             details=details,
         )
         if is_healthy:
-            x_ver = details.get("xray_version") or "running"
+            x_ver = html.escape(str(details.get("xray_version") or "running"))
             status = f"🟢 آنلاین و هسته Xray فعال ({x_ver})"
         else:
-            clean_e = err_msg[:60] if err_msg else "خطای نامشخص"
+            clean_e = html.escape(str(err_msg)[:60]) if err_msg else "خطای نامشخص"
             status = f"🔴 خطای Xray: {clean_e}"
-        results.append(f"• <b>{p.name}</b> ➔ {status}")
+        results.append(f"• <b>{html.escape(str(p.name or ''))}</b> ➔ {status}")
 
     await db_session.commit()
 
@@ -796,19 +813,19 @@ async def manage_single_panel(callback: CallbackQuery, db_user: User, db_session
     sync_time = panel.last_sync_at.strftime("%Y/%m/%d %H:%M") if panel.last_sync_at else "ثبت نشده"
 
     text = (
-        f"⚙️ <b>مدیریت کنترل‌پنل 3X-UI: «{panel.name}»</b>\n\n"
+        f"⚙️ <b>مدیریت کنترل‌پنل 3X-UI: «{html.escape(str(panel.name or ''))}»</b>\n\n"
         f"• <b>وضعیت اتصال:</b> {status_icon}\n"
         f"• <b>وضعیت توزیع:</b> {active_status}\n"
-        f"• <b>آدرس وب:</b> <code>{panel.base_url}</code>\n"
-        f"• <b>نام کاربری:</b> <code>{panel.username}</code>\n"
-        f"• <b>نسخه:</b> <code>{panel.version}</code>\n"
+        f"• <b>آدرس وب:</b> <code>{html.escape(str(panel.base_url or ''))}</code>\n"
+        f"• <b>نام کاربری:</b> <code>{html.escape(str(panel.username or ''))}</code>\n"
+        f"• <b>نسخه:</b> <code>{html.escape(str(panel.version or ''))}</code>\n"
         f"• <b>اینباندهای فعال:</b> <b>{inbounds_count} عدد</b>\n"
         f"• <b>سرورها/نودها:</b> <b>{servers_count} نود</b>\n"
         f"• <b>اشتراک‌های فعال متصل:</b> <b>{active_subs} کاربر</b>\n"
         f"• <b>آخرین همگام‌سازی:</b> <code>{sync_time}</code>\n"
     )
     if panel.error_message:
-        text += f"\n⚠️ <b>آخرین خطا:</b> <code>{panel.error_message[:150]}</code>\n"
+        text += f"\n⚠️ <b>آخرین خطا:</b> <code>{html.escape(str(panel.error_message)[:150])}</code>\n"
 
     toggle_btn_text = "⏸ غیرفعال‌سازی پنل" if panel.is_active else "▶️ فعال‌سازی پنل"
 
@@ -831,7 +848,10 @@ async def manage_single_panel(callback: CallbackQuery, db_user: User, db_session
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
+    try:
+        await callback.answer()
+    except Exception:
+        pass
 
 
 @router.callback_query(F.data.startswith("admin_panel_sync:"))
@@ -940,7 +960,6 @@ async def test_single_panel(callback: CallbackQuery, db_user: User, db_session: 
     if not panel:
         return await callback.answer("پنل یافت نشد.", show_alert=True)
 
-    await callback.answer("در حال تست اتصال...")
     import time
     t0 = time.perf_counter()
     from app.integrations.xui.client import ThreeXUIClient
@@ -952,6 +971,7 @@ async def test_single_panel(callback: CallbackQuery, db_user: User, db_session: 
         login_secret=panel.login_secret,
         timeout=10.0,
     )
+    alert_text = ""
     try:
         ok = await client.login()
         ms = round((time.perf_counter() - t0) * 1000, 1)
@@ -962,17 +982,22 @@ async def test_single_panel(callback: CallbackQuery, db_user: User, db_session: 
 
         if ok:
             inbs = await client.get_inbounds()
-            await callback.answer(f"🟢 اتصال موفق! پینگ: {ms}ms | اینباندها: {len(inbs)}", show_alert=True)
+            alert_text = f"🟢 اتصال موفق! پینگ: {ms}ms | اینباندها: {len(inbs)}"
         else:
-            await callback.answer(f"🔴 نام کاربری یا رمز عبور پنل اشتباه است.", show_alert=True)
+            alert_text = "🔴 نام کاربری یا رمز عبور پنل اشتباه است."
     except Exception as exc:
         ms = round((time.perf_counter() - t0) * 1000, 1)
         panel.is_healthy = False
         panel.error_message = str(exc)
         await db_session.commit()
-        await callback.answer(f"🔴 خطا در اتصال ({ms}ms): {str(exc)[:80]}", show_alert=True)
+        alert_text = f"🔴 خطا در اتصال ({ms}ms): {str(exc)[:80]}"
     finally:
         await client.close()
+
+    try:
+        await callback.answer(alert_text, show_alert=True)
+    except Exception:
+        await callback.message.answer(alert_text)
 
     return await manage_single_panel(callback, db_user, db_session)
 
@@ -997,9 +1022,9 @@ async def toggle_single_panel(callback: CallbackQuery, db_user: User, db_session
 
 @router.callback_query(F.data.startswith("admin_panel_delete:"))
 async def delete_single_panel(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
-    """Delete panel with active subscription validation."""
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    """Delete panel with active subscription validation. Restricted to Super Admin."""
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! حذف پنل منحصراً در اختیار مدیر ارشد (Super Admin) است.", show_alert=True)
 
     panel_id_str = callback.data.split(":")[1]
     panel = await db_session.get(Panel, uuid.UUID(panel_id_str))
@@ -1055,6 +1080,11 @@ async def approve_payment_by_admin(
         return await callback.answer("پرداخت یافت نشد.", show_alert=True)
     if payment.status == PaymentStatus.PAID:
         return await callback.answer("این پرداخت قبلاً تایید شده است.", show_alert=True)
+    if payment.status != PaymentStatus.PENDING:
+        return await callback.answer(
+            f"⚠️ امکان تایید این پرداخت وجود ندارد (وضعیت فعلی: {payment.status}).",
+            show_alert=True,
+        )
     if payment.provider not in (PaymentMethod.CARD_TO_CARD, PaymentMethod.CRYPTO, "card_to_card", "crypto"):
         return await callback.answer("فقط پرداخت‌های دستی (کارت‌به‌کارت و کریپتو) قابل تایید هستند.", show_alert=True)
 
@@ -1072,35 +1102,46 @@ async def approve_payment_by_admin(
             admin_id=callback.from_user.id,
             reference_id="APPROVED_BY_ADMIN",
         )
-        import html
-        admin_first_name = html.escape(callback.from_user.first_name or "")
-        ack_text = f"\n\n✅ <b>توسط مدیریت ({admin_first_name}) تایید و سرویس فعال شد.</b>"
+        # Commit DB transaction BEFORE Telegram message edits so UI/HTML errors can NEVER trigger rollback!
+        await db_session.commit()
+    except Exception as e:
+        logger.error(f"Error approving payment {payment_id}: {e}", exc_info=True)
+        await db_session.rollback()
+        return await callback.answer(f"خطا در ایجاد سرویس در پنل: {str(e)[:180]}", show_alert=True)
 
+    admin_first_name = html.escape(callback.from_user.first_name or "")
+    ack_text = f"\n\n✅ <b>توسط مدیریت ({admin_first_name}) تایید و سرویس فعال شد.</b>"
+
+    try:
         if callback.message.caption is not None:
+            safe_cap = html.escape(callback.message.caption or "")
             await callback.message.edit_caption(
-                caption=f"{callback.message.caption}{ack_text}",
+                caption=f"{safe_cap}{ack_text}",
                 reply_markup=None,
                 parse_mode="HTML",
             )
         elif callback.message.text is not None:
+            safe_txt = html.escape(callback.message.text or "")
             await callback.message.edit_text(
-                text=f"{callback.message.text}{ack_text}",
+                text=f"{safe_txt}{ack_text}",
                 reply_markup=None,
                 parse_mode="HTML",
             )
+    except Exception as e_edit:
+        logger.warning(f"Failed to edit approval message for payment {payment_id}: {e_edit}")
 
-        payment = await db_session.get(Payment, payment_id)
-        customer = await db_session.get(User, payment.user_id) if payment else None
+    payment = await db_session.get(Payment, payment_id)
+    customer = await db_session.get(User, payment.user_id) if payment else None
 
-        if subscription:
-            # Notify the customer directly with subscription and QR code
-            if customer:
+    if subscription:
+        # Notify the customer directly with subscription and QR code
+        if customer:
+            try:
                 conn = await sub_service.get_connection_details(subscription.id)
                 qr_buf = generate_qr_buffer(conn["subscription_url"])
                 qr_file = BufferedInputFile(qr_buf.getvalue(), filename="sub_qr.png")
 
                 from app.modules.bot_texts.service import get_bot_text
-                from app.core.config import settings
 
                 support_u = getattr(settings, "SUPPORT_USERNAME", "VPNPrivateSupport").lstrip("@")
                 delivery_template = get_bot_text("order_approved_delivery")
@@ -1111,75 +1152,72 @@ async def approve_payment_by_admin(
 
                 customer_msg = delivery_template.format_map(
                     SafeDict(
-                        client_email=subscription.client_email or "",
-                        location=conn.get("location", ""),
-                        flag=conn.get("flag", ""),
-                        protocol=conn.get("protocol", ""),
-                        subscription_url=conn.get("subscription_url", ""),
-                        support_username=support_u,
-                        remark=conn.get("remark", ""),
+                        client_email=html.escape(subscription.client_email or ""),
+                        location=html.escape(str(conn.get("location", ""))),
+                        flag=html.escape(str(conn.get("flag", ""))),
+                        protocol=html.escape(str(conn.get("protocol", ""))),
+                        subscription_url=html.escape(str(conn.get("subscription_url", ""))),
+                        support_username=html.escape(support_u),
+                        remark=html.escape(str(conn.get("remark", ""))),
                     )
                 )
-                try:
-                    await bot.send_photo(
-                        chat_id=customer.telegram_id,
-                        photo=qr_file,
-                        caption=customer_msg,
-                        parse_mode="HTML",
-                    )
-                except Exception as e:
-                    logger.error(f"Failed to send sub to customer {customer.telegram_id}: {e}")
-        else:
-            if customer and payment:
-                try:
-                    await bot.send_message(
-                        chat_id=customer.telegram_id,
-                        text=(
-                            f"🎉 <b>شارژ کیف پول شما تایید شد!</b>\n\n"
-                            f"💰 <b>مبلغ افزوده شده:</b> <b>{payment.amount_toman:,} تومان</b>\n"
-                            f"✅ موجودی کیف پول شما با موفقیت افزایش یافت."
-                        ),
-                        parse_mode="HTML",
-                    )
-                except Exception as e:
-                    logger.error(f"Failed to notify customer {customer.telegram_id} for wallet top-up: {e}")
+                await bot.send_photo(
+                    chat_id=customer.telegram_id,
+                    photo=qr_file,
+                    caption=customer_msg,
+                    parse_mode="HTML",
+                )
+            except Exception as e:
+                logger.error(f"Failed to send sub to customer {customer.telegram_id}: {e}")
+    else:
+        if customer and payment:
+            try:
+                await bot.send_message(
+                    chat_id=customer.telegram_id,
+                    text=(
+                        f"🎉 <b>شارژ کیف پول شما تایید شد!</b>\n\n"
+                        f"💰 <b>مبلغ افزوده شده:</b> <b>{payment.amount_toman:,} تومان</b>\n"
+                        f"✅ موجودی کیف پول شما با موفقیت افزایش یافت."
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception as e:
+                logger.error(f"Failed to notify customer {customer.telegram_id} for wallet top-up: {e}")
 
-        # Broadcast approval outcome to all other admins
-        try:
-            admin_username = f" (@{html.escape(callback.from_user.username)})" if callback.from_user.username else ""
-            c_name = html.escape(customer.first_name or "کاربر") if customer else "کاربر"
-            c_user = f" (@{html.escape(customer.username)})" if (customer and customer.username) else ""
-            c_tg = customer.telegram_id if customer else "—"
+    # Broadcast approval outcome to all other admins
+    try:
+        admin_username = f" (@{html.escape(callback.from_user.username)})" if callback.from_user.username else ""
+        c_name = html.escape(customer.first_name or "کاربر") if customer else "کاربر"
+        c_user = f" (@{html.escape(customer.username)})" if (customer and customer.username) else ""
+        c_tg = customer.telegram_id if customer else "—"
 
-            track_code = payment.tracking_code if payment else "—"
-            amount_t = f"{payment.amount_toman:,} تومان" if payment else "—"
-            sub_email = subscription.client_email if subscription else "شارژ کیف پول"
+        track_code = html.escape(str(payment.tracking_code)) if payment and payment.tracking_code else "—"
+        amount_t = f"{payment.amount_toman:,} تومان" if payment else "—"
+        sub_email = html.escape(subscription.client_email or "") if subscription else "شارژ کیف پول"
 
-            broadcast_msg = (
-                f"✅ <b>#گزارش_فروش: تایید سفارش و فعال‌سازی</b>\n\n"
-                f"👤 <b>مشتری:</b> {c_name}{c_user}\n"
-                f"🆔 <b>شناسه مشتری:</b> <code>{c_tg}</code>\n"
-                f"💰 <b>مبلغ:</b> <b>{amount_t}</b>\n"
-                f"🔖 <b>کد پیگیری:</b> <code>{track_code}</code>\n"
-                f"🏷 <b>شناسه اکانت:</b> <code>{sub_email}</code>\n"
-                f"👑 <b>تایید شده توسط:</b> <b>{admin_first_name}</b>{admin_username}\n"
-                f"🚀 <b>وضعیت:</b> سرویس در پنل فعال و مشخصات به خریدار تحویل گردید."
-            )
-            await notify_all_admins(
-                bot=bot,
-                db_session=db_session,
-                text=broadcast_msg,
-                exclude_telegram_id=callback.from_user.id,
-            )
-        except Exception as e_bc:
-            logger.warning(f"Failed to broadcast approval to other admins: {e_bc}")
+        broadcast_msg = (
+            f"✅ <b>#گزارش_فروش: تایید سفارش و فعال‌سازی</b>\n\n"
+            f"👤 <b>مشتری:</b> {c_name}{c_user}\n"
+            f"🆔 <b>شناسه مشتری:</b> <code>{c_tg}</code>\n"
+            f"💰 <b>مبلغ:</b> <b>{amount_t}</b>\n"
+            f"🔖 <b>کد پیگیری:</b> <code>{track_code}</code>\n"
+            f"🏷 <b>شناسه اکانت:</b> <code>{sub_email}</code>\n"
+            f"👑 <b>تایید شده توسط:</b> <b>{admin_first_name}</b>{admin_username}\n"
+            f"🚀 <b>وضعیت:</b> سرویس در پنل فعال و مشخصات به خریدار تحویل گردید."
+        )
+        await notify_all_admins(
+            bot=bot,
+            db_session=db_session,
+            text=broadcast_msg,
+            exclude_telegram_id=callback.from_user.id,
+        )
+    except Exception as e_bc:
+        logger.warning(f"Failed to broadcast approval to other admins: {e_bc}")
 
+    try:
         await callback.answer("پرداخت با موفقیت تایید و سرویس کاربر ایجاد شد.")
-
-    except Exception as e:
-        logger.error(f"Error approving payment {payment_id}: {e}", exc_info=True)
-        await db_session.rollback()
-        await callback.answer(f"خطا در ایجاد سرویس در پنل: {e}", show_alert=True)
+    except Exception:
+        pass
 
 
 @router.callback_query(F.data.startswith("admin_pay_reject:"))
@@ -1203,66 +1241,74 @@ async def reject_payment_by_admin(
             "⚠️ این پرداخت قبلاً تایید شده و سرویس کاربر فعال گردیده است!\nامکان رد کردن پرداخت تاییدشده وجود ندارد.",
             show_alert=True,
         )
+    if payment.status != PaymentStatus.PENDING:
+        return await callback.answer("این پرداخت قبلاً پردازش شده است.", show_alert=True)
 
-    if payment:
-        payment.status = PaymentStatus.REJECTED
-        payment.admin_id = callback.from_user.id
-        await db_session.flush()
+    payment.status = PaymentStatus.REJECTED
+    payment.admin_id = callback.from_user.id
+    await db_session.commit()
 
-        customer = await db_session.get(User, payment.user_id)
-        if customer:
-            try:
-                await bot.send_message(
-                    chat_id=customer.telegram_id,
-                    text="❌ <b>فیش واریزی ارسالی شما توسط مدیریت رد شد.</b>\nدر صورت وجود هرگونه مغایرت، لطفاً به بخش پشتیبانی پیام ارسال فرمایید.",
-                    parse_mode="HTML",
-                )
-            except Exception:
-                pass
-
-        # Broadcast rejection outcome to all other admins
+    customer = await db_session.get(User, payment.user_id)
+    if customer:
         try:
-            import html
-            admin_first_name = html.escape(callback.from_user.first_name or "مدیریت")
-            admin_username = f" (@{html.escape(callback.from_user.username)})" if callback.from_user.username else ""
-            c_name = html.escape(customer.first_name or "کاربر") if customer else "کاربر"
-            c_user = f" (@{html.escape(customer.username)})" if (customer and customer.username) else ""
-            c_tg = customer.telegram_id if customer else "—"
-            track_code = payment.tracking_code if payment else "—"
-            amount_t = f"{payment.amount_toman:,} تومان" if payment else "—"
+            await bot.send_message(
+                chat_id=customer.telegram_id,
+                text="❌ <b>فیش واریزی ارسالی شما توسط مدیریت رد شد.</b>\nدر صورت وجود هرگونه مغایرت، لطفاً به بخش پشتیبانی پیام ارسال فرمایید.",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
 
-            broadcast_msg = (
-                f"❌ <b>#گزارش_فروش: فیش واریزی رد شد (تکذیب)</b>\n\n"
-                f"👤 <b>مشتری:</b> {c_name}{c_user}\n"
-                f"🆔 <b>شناسه مشتری:</b> <code>{c_tg}</code>\n"
-                f"💰 <b>مبلغ:</b> <b>{amount_t}</b>\n"
-                f"🔖 <b>کد پیگیری:</b> <code>{track_code}</code>\n"
-                f"👑 <b>رد شده توسط:</b> <b>{admin_first_name}</b>{admin_username}\n"
-                f"⚠️ <b>وضعیت:</b> پرداخت لغو گردید و پیام عدم تایید به مشتری ارسال شد."
-            )
-            await notify_all_admins(
-                bot=bot,
-                db_session=db_session,
-                text=broadcast_msg,
-                exclude_telegram_id=callback.from_user.id,
-            )
-        except Exception as e_bc:
-            logger.warning(f"Failed to broadcast rejection to other admins: {e_bc}")
+    # Broadcast rejection outcome to all other admins
+    try:
+        admin_first_name = html.escape(callback.from_user.first_name or "مدیریت")
+        admin_username = f" (@{html.escape(callback.from_user.username)})" if callback.from_user.username else ""
+        c_name = html.escape(customer.first_name or "کاربر") if customer else "کاربر"
+        c_user = f" (@{html.escape(customer.username)})" if (customer and customer.username) else ""
+        c_tg = customer.telegram_id if customer else "—"
+        track_code = html.escape(str(payment.tracking_code)) if payment and payment.tracking_code else "—"
+        amount_t = f"{payment.amount_toman:,} تومان" if payment else "—"
+
+        broadcast_msg = (
+            f"❌ <b>#گزارش_فروش: فیش واریزی رد شد (تکذیب)</b>\n\n"
+            f"👤 <b>مشتری:</b> {c_name}{c_user}\n"
+            f"🆔 <b>شناسه مشتری:</b> <code>{c_tg}</code>\n"
+            f"💰 <b>مبلغ:</b> <b>{amount_t}</b>\n"
+            f"🔖 <b>کد پیگیری:</b> <code>{track_code}</code>\n"
+            f"👑 <b>رد شده توسط:</b> <b>{admin_first_name}</b>{admin_username}\n"
+            f"⚠️ <b>وضعیت:</b> پرداخت لغو گردید و پیام عدم تایید به مشتری ارسال شد."
+        )
+        await notify_all_admins(
+            bot=bot,
+            db_session=db_session,
+            text=broadcast_msg,
+            exclude_telegram_id=callback.from_user.id,
+        )
+    except Exception as e_bc:
+        logger.warning(f"Failed to broadcast rejection to other admins: {e_bc}")
 
     rej_text = "\n\n❌ <b>توسط مدیریت رد شد.</b>"
-    if callback.message.caption is not None:
-        await callback.message.edit_caption(
-            caption=f"{callback.message.caption}{rej_text}",
-            reply_markup=None,
-            parse_mode="HTML",
-        )
-    elif callback.message.text is not None:
-        await callback.message.edit_text(
-            text=f"{callback.message.text}{rej_text}",
-            reply_markup=None,
-            parse_mode="HTML",
-        )
-    await callback.answer("پرداخت رد شد.")
+    try:
+        if callback.message.caption is not None:
+            safe_cap = html.escape(callback.message.caption or "")
+            await callback.message.edit_caption(
+                caption=f"{safe_cap}{rej_text}",
+                reply_markup=None,
+                parse_mode="HTML",
+            )
+        elif callback.message.text is not None:
+            safe_txt = html.escape(callback.message.text or "")
+            await callback.message.edit_text(
+                text=f"{safe_txt}{rej_text}",
+                reply_markup=None,
+                parse_mode="HTML",
+            )
+    except Exception as e_edit:
+        logger.warning(f"Failed to edit rejection message for payment {payment_id}: {e_edit}")
+    try:
+        await callback.answer("پرداخت رد شد.")
+    except Exception:
+        pass
 
 
 @router.callback_query(F.data == "admin_manage_plans")
@@ -2163,10 +2209,10 @@ async def view_admin_location_detail(callback: CallbackQuery, db_user: User, db_
     toggle_text = "🔴 خاموش کردن این لوکیشن" if server.is_active else "🟢 روشن کردن این لوکیشن"
 
     text = (
-        f"🌍 <b>مدیریت لوکیشن:</b> {server.flag_emoji} <b>{server.location_name}</b> (<code>{server.location_code}</code>)\n\n"
-        f"🏷 نام سرور در سیستم: <b>{server.name}</b>\n"
-        f"🖥 پنل 3x-ui متصل: <b>{panel.name if panel else 'نامشخص'}</b>\n"
-        f"📡 هاست / دامنه اتصال: <code>{server.subscription_host}:{server.subscription_port}</code>\n"
+        f"🌍 <b>مدیریت لوکیشن:</b> {html.escape(str(server.flag_emoji or ''))} <b>{html.escape(str(server.location_name or ''))}</b> (<code>{html.escape(str(server.location_code or ''))}</code>)\n\n"
+        f"🏷 نام سرور در سیستم: <b>{html.escape(str(server.name or ''))}</b>\n"
+        f"🖥 پنل 3x-ui متصل: <b>{html.escape(str(panel.name)) if panel else 'نامشخص'}</b>\n"
+        f"📡 هاست / دامنه اتصال: <code>{html.escape(str(server.subscription_host or ''))}:{server.subscription_port}</code>\n"
         f"👥 ظرفیت سرور: <b>{server.current_clients} از {server.capacity_limit} کاربر</b>\n\n"
         f"وضعیت فعلی: <b>{status_str}</b>\n\n"
         f"جهت روشن/خاموش کردن، ویرایش یا حذف این لوکیشن، از گزینه‌های زیر استفاده نمایید:"
@@ -2632,13 +2678,13 @@ async def show_bot_settings(callback: CallbackQuery, db_user: User):
     text = (
         "⚙️ <b>تنظیمات عمومی ربات و قابلیت‌های سیستم:</b>\n\n"
         f"📢 <b>قفل عضویت اجباری کانال:</b> <b>{channel_status}</b>\n"
-        f"• کانال تنظیم شده: <code>@{settings.CHANNEL_USERNAME}</code>\n\n"
+        f"• کانال تنظیم شده: <code>@{html.escape(str(settings.CHANNEL_USERNAME or ''))}</code>\n\n"
         f"🎁 <b>اکانت تست رایگان برای کاربران:</b> <b>{trial_status}</b>\n"
         f"• مشخصات تست: {settings.TRIAL_TRAFFIC_MB} مگابایت — {settings.TRIAL_DURATION_HOURS} ساعت\n\n"
         f"💳 <b>درگاه کارت به کارت:</b> <b>{c2c_status}</b>\n"
-        f"• شماره کارت: <code>{settings.CARD_NUMBER}</code>\n"
-        f"• دارنده: <b>{settings.CARD_HOLDER}</b>\n"
-        f"• بانک: <b>{settings.CARD_BANK_NAME}</b>\n\n"
+        f"• شماره کارت: <code>{html.escape(str(settings.CARD_NUMBER or ''))}</code>\n"
+        f"• دارنده: <b>{html.escape(str(settings.CARD_HOLDER or ''))}</b>\n"
+        f"• بانک: <b>{html.escape(str(settings.CARD_BANK_NAME or ''))}</b>\n\n"
         "💡 جهت تغییر وضعیت هر قابلیت، روی کلید مربوطه کلیک فرمایید:"
     )
 
@@ -2659,7 +2705,10 @@ async def show_bot_settings(callback: CallbackQuery, db_user: User):
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
+    try:
+        await callback.answer()
+    except Exception:
+        pass
 
 
 from app.core.config import update_env_variable
@@ -2677,9 +2726,9 @@ def sync_admin_ids_to_env():
 
 @router.callback_query(F.data == "admin_manage_payments")
 async def show_payment_methods_settings(callback: CallbackQuery, db_user: User):
-    """Full payment methods and gateways management center."""
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    """Full payment methods and gateways management center. Restricted to Super Admin."""
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! تنظیمات درگاه‌ها و کارت‌های پرداخت منحصراً در اختیار مدیر ارشد است.", show_alert=True)
 
     c2c_st = "🟢 فعال" if getattr(settings, "CARD_TO_CARD_ENABLED", True) else "🔴 غیرفعال"
     crypto_st = "🟢 فعال" if getattr(settings, "CRYPTO_ENABLED", True) else "🔴 غیرفعال"
@@ -2689,17 +2738,17 @@ async def show_payment_methods_settings(callback: CallbackQuery, db_user: User):
         "💳 <b>مدیریت جامع روش‌ها و درگاه‌های پرداخت:</b>\n\n"
         "━━━━━━━━━━━━━━━━━━━━━\n"
         f"💳 <b>۱. روش کارت به کارت:</b> <b>{c2c_st}</b>\n"
-        f"• شماره کارت: <code>{settings.CARD_NUMBER}</code>\n"
-        f"• نام صاحب حساب: <b>{settings.CARD_HOLDER}</b>\n"
-        f"• نام بانک: <b>{settings.CARD_BANK_NAME}</b>\n"
-        f"• شماره شبا: <code>{settings.CARD_IBAN}</code>\n\n"
+        f"• شماره کارت: <code>{html.escape(str(settings.CARD_NUMBER or ''))}</code>\n"
+        f"• نام صاحب حساب: <b>{html.escape(str(settings.CARD_HOLDER or ''))}</b>\n"
+        f"• نام بانک: <b>{html.escape(str(settings.CARD_BANK_NAME or ''))}</b>\n"
+        f"• شماره شبا: <code>{html.escape(str(settings.CARD_IBAN or ''))}</code>\n\n"
         "━━━━━━━━━━━━━━━━━━━━━\n"
         f"🪙 <b>۲. روش ارز دیجیتال (تتر USDT - شبکه TRC20):</b> <b>{crypto_st}</b>\n"
-        f"• آدرس ولت تتر: <code>{settings.CRYPTO_WALLET_TRC20}</code>\n"
+        f"• آدرس ولت تتر: <code>{html.escape(str(settings.CRYPTO_WALLET_TRC20 or ''))}</code>\n"
         f"• نرخ هر تتر: <b>{getattr(settings, 'USDT_TOMAN_RATE', 70000):,} تومان</b>\n\n"
         "━━━━━━━━━━━━━━━━━━━━━\n"
         f"🌐 <b>۳. درگاه پرداخت آنلاین ریالی (زرین‌پال):</b> <b>{zarinpal_st}</b>\n"
-        f"• مرچنت کد: <code>{settings.ZARINPAL_MERCHANT_ID}</code>\n\n"
+        f"• مرچنت کد: <code>{html.escape(str(settings.ZARINPAL_MERCHANT_ID or ''))}</code>\n\n"
         "━━━━━━━━━━━━━━━━━━━━━\n"
         f"💰 <b>حداقل مبلغ شارژ کیف پول:</b> <b>{settings.MIN_WALLET_TOPUP_TOMAN:,} تومان</b>\n\n"
         "👇 <i>جهت فعال/غیرفعال‌سازی یا ویرایش اطلاعات هر بخش، دکمه مربوطه را انتخاب نمایید:</i>"
@@ -2734,13 +2783,16 @@ async def show_payment_methods_settings(callback: CallbackQuery, db_user: User):
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
+    try:
+        await callback.answer()
+    except Exception:
+        pass
 
 
 @router.callback_query(F.data == "admin_toggle_c2c_direct")
 async def toggle_c2c_direct(callback: CallbackQuery, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به تغییر تنظیمات پرداخت است.", show_alert=True)
     settings.CARD_TO_CARD_ENABLED = not getattr(settings, "CARD_TO_CARD_ENABLED", True)
     update_env_variable("CARD_TO_CARD_ENABLED", str(settings.CARD_TO_CARD_ENABLED).lower())
     st = "فعال شد" if settings.CARD_TO_CARD_ENABLED else "غیرفعال شد"
@@ -2750,8 +2802,8 @@ async def toggle_c2c_direct(callback: CallbackQuery, db_user: User):
 
 @router.callback_query(F.data == "admin_toggle_crypto_direct")
 async def toggle_crypto_direct(callback: CallbackQuery, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به تغییر تنظیمات پرداخت است.", show_alert=True)
     settings.CRYPTO_ENABLED = not getattr(settings, "CRYPTO_ENABLED", True)
     update_env_variable("CRYPTO_ENABLED", str(settings.CRYPTO_ENABLED).lower())
     st = "فعال شد" if settings.CRYPTO_ENABLED else "غیرفعال شد"
@@ -2761,8 +2813,8 @@ async def toggle_crypto_direct(callback: CallbackQuery, db_user: User):
 
 @router.callback_query(F.data == "admin_toggle_zarinpal_direct")
 async def toggle_zarinpal_direct(callback: CallbackQuery, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به تغییر تنظیمات پرداخت است.", show_alert=True)
     settings.ZARINPAL_ENABLED = not getattr(settings, "ZARINPAL_ENABLED", False)
     update_env_variable("ZARINPAL_ENABLED", str(settings.ZARINPAL_ENABLED).lower())
     st = "فعال شد" if settings.ZARINPAL_ENABLED else "غیرفعال شد"
@@ -2803,7 +2855,7 @@ async def start_edit_channel_username(callback: CallbackQuery, state: FSMContext
 async def process_edit_channel_username(message: Message, state: FSMContext, db_user: User):
     if not is_admin(db_user):
         return
-    new_username = message.text.strip().lstrip("@")
+    new_username = (message.text or "").strip().lstrip("@")
     if not new_username:
         return await message.answer("⚠️ آیدی کانال نمی‌تواند خالی باشد. لطفاً مجدداً ارسال فرمایید.")
 
@@ -2811,7 +2863,7 @@ async def process_edit_channel_username(message: Message, state: FSMContext, db_
     update_env_variable("CHANNEL_USERNAME", new_username)
     await state.clear()
     await message.answer(
-        f"✅ <b>آیدی کانال با موفقیت به <code>@{new_username}</code> تغییر یافت.</b>\n"
+        f"✅ <b>آیدی کانال با موفقیت به <code>@{html.escape(new_username)}</code> تغییر یافت.</b>\n"
         f"<i>اطمینان حاصل فرمایید که ربات در این کانال با دسترسی Administrator عضو شده باشد.</i>",
         parse_mode="HTML",
     )
@@ -3084,8 +3136,8 @@ async def process_trial_set_inbound(callback: CallbackQuery, db_user: User, db_s
 
 @router.callback_query(F.data == "admin_toggle_c2c")
 async def toggle_c2c_status(callback: CallbackQuery, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز است.", show_alert=True)
     settings.CARD_TO_CARD_ENABLED = not getattr(settings, "CARD_TO_CARD_ENABLED", True)
     update_env_variable("CARD_TO_CARD_ENABLED", str(settings.CARD_TO_CARD_ENABLED).lower())
     status_label = "فعال شد" if settings.CARD_TO_CARD_ENABLED else "غیرفعال شد"
@@ -3095,12 +3147,12 @@ async def toggle_c2c_status(callback: CallbackQuery, db_user: User):
 
 @router.callback_query(F.data == "admin_edit_card_num")
 async def prompt_edit_card_num(callback: CallbackQuery, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به ویرایش کارت بانکی است.", show_alert=True)
     await state.set_state(AdminState.editing_card_number)
     text = (
         "💳 <b>ویرایش شماره کارت بانکی:</b>\n\n"
-        f"شماره کارت فعلی: <code>{settings.CARD_NUMBER}</code>\n\n"
+        f"شماره کارت فعلی: <code>{html.escape(str(settings.CARD_NUMBER or ''))}</code>\n\n"
         "لطفاً <b>شماره ۱۶ رقمی کارت بانکی جدید</b> را ارسال فرمایید:"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -3112,7 +3164,7 @@ async def prompt_edit_card_num(callback: CallbackQuery, state: FSMContext, db_us
 
 @router.message(AdminState.editing_card_number)
 async def process_edit_card_num(message: Message, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
+    if not is_super_admin(db_user):
         await state.clear()
         return
     digits = (message.text or "").strip().replace("-", "").replace(" ", "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧۸۹", "01234567890123456789"))
@@ -3133,12 +3185,12 @@ async def process_edit_card_num(message: Message, state: FSMContext, db_user: Us
 
 @router.callback_query(F.data == "admin_edit_card_holder")
 async def prompt_edit_card_holder(callback: CallbackQuery, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به ویرایش صاحب حساب است.", show_alert=True)
     await state.set_state(AdminState.editing_card_holder)
     text = (
         "💳 <b>ویرایش نام صاحب حساب کارت بانکی:</b>\n\n"
-        f"نام فعلی: <b>{settings.CARD_HOLDER}</b>\n\n"
+        f"نام فعلی: <b>{html.escape(str(settings.CARD_HOLDER or ''))}</b>\n\n"
         "لطفاً <b>نام و نام خانوادگی صاحب حساب جدید</b> را ارسال فرمایید:"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -3150,7 +3202,7 @@ async def prompt_edit_card_holder(callback: CallbackQuery, state: FSMContext, db
 
 @router.message(AdminState.editing_card_holder)
 async def process_edit_card_holder(message: Message, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
+    if not is_super_admin(db_user):
         await state.clear()
         return
     name = (message.text or "").strip()
@@ -3160,7 +3212,7 @@ async def process_edit_card_holder(message: Message, state: FSMContext, db_user:
     update_env_variable("CARD_HOLDER", name)
     await state.clear()
     await message.answer(
-        f"✅ <b>نام صاحب حساب با موفقیت به «{name}» تغییر یافت.</b>",
+        f"✅ <b>نام صاحب حساب با موفقیت به «{html.escape(name)}» تغییر یافت.</b>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💳 مدیریت روش‌های پرداخت", callback_data="admin_manage_payments")],
             [InlineKeyboardButton(text="🔙 بازگشت به داشبورد", callback_data="admin_refresh_dashboard")],
@@ -3171,12 +3223,12 @@ async def process_edit_card_holder(message: Message, state: FSMContext, db_user:
 
 @router.callback_query(F.data == "admin_edit_card_bank")
 async def prompt_edit_card_bank(callback: CallbackQuery, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به ویرایش نام بانک است.", show_alert=True)
     await state.set_state(AdminState.editing_card_bank)
     text = (
         "🏦 <b>ویرایش نام بانک:</b>\n\n"
-        f"بانک فعلی: <b>{settings.CARD_BANK_NAME}</b>\n\n"
+        f"بانک فعلی: <b>{html.escape(str(settings.CARD_BANK_NAME or ''))}</b>\n\n"
         "لطفاً <b>نام بانک صادرکننده کارت</b> را ارسال فرمایید (مثال: بانک سامان، بانک ملی):"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -3188,7 +3240,7 @@ async def prompt_edit_card_bank(callback: CallbackQuery, state: FSMContext, db_u
 
 @router.message(AdminState.editing_card_bank)
 async def process_edit_card_bank(message: Message, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
+    if not is_super_admin(db_user):
         await state.clear()
         return
     bname = (message.text or "").strip()
@@ -3198,7 +3250,7 @@ async def process_edit_card_bank(message: Message, state: FSMContext, db_user: U
     update_env_variable("CARD_BANK_NAME", bname)
     await state.clear()
     await message.answer(
-        f"✅ <b>نام بانک با موفقیت به «{bname}» تغییر یافت.</b>",
+        f"✅ <b>نام بانک با موفقیت به «{html.escape(bname)}» تغییر یافت.</b>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💳 مدیریت روش‌های پرداخت", callback_data="admin_manage_payments")],
             [InlineKeyboardButton(text="🔙 بازگشت به داشبورد", callback_data="admin_refresh_dashboard")],
@@ -3209,12 +3261,12 @@ async def process_edit_card_bank(message: Message, state: FSMContext, db_user: U
 
 @router.callback_query(F.data == "admin_edit_crypto_wallet")
 async def prompt_edit_crypto_wallet(callback: CallbackQuery, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به ویرایش آدرس کیف پول کریپتو است.", show_alert=True)
     await state.set_state(AdminState.editing_crypto_wallet)
     text = (
         "🪙 <b>ویرایش آدرس کیف پول تتر (USDT - TRC20):</b>\n\n"
-        f"آدرس فعلی: <code>{settings.CRYPTO_WALLET_TRC20}</code>\n\n"
+        f"آدرس فعلی: <code>{html.escape(str(settings.CRYPTO_WALLET_TRC20 or ''))}</code>\n\n"
         "لطفاً <b>آدرس کیف پول تتر شبکه TRC-20 (Tron) جدید</b> را ارسال فرمایید:\n"
         "<i>(آدرس ولت ترون با حرف T شروع می‌شود)</i>"
     )
@@ -3227,7 +3279,7 @@ async def prompt_edit_crypto_wallet(callback: CallbackQuery, state: FSMContext, 
 
 @router.message(AdminState.editing_crypto_wallet)
 async def process_edit_crypto_wallet(message: Message, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
+    if not is_super_admin(db_user):
         await state.clear()
         return
     addr = (message.text or "").strip()
@@ -3237,7 +3289,7 @@ async def process_edit_crypto_wallet(message: Message, state: FSMContext, db_use
     update_env_variable("CRYPTO_WALLET_TRC20", addr)
     await state.clear()
     await message.answer(
-        f"✅ <b>آدرس کیف پول تتر TRC20 با موفقیت ذخیره شد:</b>\n<code>{addr}</code>",
+        f"✅ <b>آدرس کیف پول تتر TRC20 با موفقیت ذخیره شد:</b>\n<code>{html.escape(addr)}</code>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💳 مدیریت روش‌های پرداخت", callback_data="admin_manage_payments")],
             [InlineKeyboardButton(text="🔙 بازگشت به داشبورد", callback_data="admin_refresh_dashboard")],
@@ -3248,8 +3300,8 @@ async def process_edit_crypto_wallet(message: Message, state: FSMContext, db_use
 
 @router.callback_query(F.data == "admin_edit_usdt_rate")
 async def prompt_edit_usdt_rate(callback: CallbackQuery, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به تغییر نرخ ارز است.", show_alert=True)
     await state.set_state(AdminState.editing_usdt_rate)
     text = (
         "💵 <b>ویرایش نرخ تبدیل تتر به تومان:</b>\n\n"
@@ -3266,7 +3318,7 @@ async def prompt_edit_usdt_rate(callback: CallbackQuery, state: FSMContext, db_u
 
 @router.message(AdminState.editing_usdt_rate)
 async def process_edit_usdt_rate(message: Message, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
+    if not is_super_admin(db_user):
         await state.clear()
         return
     digits = (message.text or "").strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧۸۹", "01234567890123456789"))
@@ -3288,12 +3340,12 @@ async def process_edit_usdt_rate(message: Message, state: FSMContext, db_user: U
 
 @router.callback_query(F.data == "admin_edit_zarinpal_merchant")
 async def prompt_edit_zarinpal_merchant(callback: CallbackQuery, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به ویرایش مرچنت درگاه است.", show_alert=True)
     await state.set_state(AdminState.editing_zarinpal_merchant)
     text = (
         "🔑 <b>ویرایش مرچنت کد زرین‌پال (Merchant ID):</b>\n\n"
-        f"مرچنت کد فعلی: <code>{settings.ZARINPAL_MERCHANT_ID}</code>\n\n"
+        f"مرچنت کد فعلی: <code>{html.escape(str(settings.ZARINPAL_MERCHANT_ID or ''))}</code>\n\n"
         "لطفاً <b>مرچنت کد ۳۶ کاراکتری زرین‌پال</b> خود را ارسال فرمایید:"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -3305,7 +3357,7 @@ async def prompt_edit_zarinpal_merchant(callback: CallbackQuery, state: FSMConte
 
 @router.message(AdminState.editing_zarinpal_merchant)
 async def process_edit_zarinpal_merchant(message: Message, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
+    if not is_super_admin(db_user):
         await state.clear()
         return
     merchant = (message.text or "").strip()
@@ -3315,7 +3367,7 @@ async def process_edit_zarinpal_merchant(message: Message, state: FSMContext, db
     update_env_variable("ZARINPAL_MERCHANT_ID", merchant)
     await state.clear()
     await message.answer(
-        f"✅ <b>مرچنت کد زرین‌پال با موفقیت ذخیره شد:</b>\n<code>{merchant}</code>",
+        f"✅ <b>مرچنت کد زرین‌پال با موفقیت ذخیره شد:</b>\n<code>{html.escape(merchant)}</code>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💳 مدیریت روش‌های پرداخت", callback_data="admin_manage_payments")],
             [InlineKeyboardButton(text="🔙 بازگشت به داشبورد", callback_data="admin_refresh_dashboard")],
@@ -3326,8 +3378,8 @@ async def process_edit_zarinpal_merchant(message: Message, state: FSMContext, db
 
 @router.callback_query(F.data == "admin_edit_min_wallet")
 async def prompt_edit_min_wallet(callback: CallbackQuery, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز است.", show_alert=True)
     await state.set_state(AdminState.editing_min_wallet_amount)
     text = (
         "💰 <b>ویرایش حداقل مبلغ شارژ کیف پول:</b>\n\n"
@@ -3344,7 +3396,7 @@ async def prompt_edit_min_wallet(callback: CallbackQuery, state: FSMContext, db_
 
 @router.message(AdminState.editing_min_wallet_amount)
 async def process_edit_min_wallet(message: Message, state: FSMContext, db_user: User):
-    if not is_admin(db_user):
+    if not is_super_admin(db_user):
         await state.clear()
         return
     digits = (message.text or "").strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧۸۹", "01234567890123456789"))
@@ -3366,11 +3418,11 @@ async def process_edit_min_wallet(message: Message, state: FSMContext, db_user: 
 
 @router.callback_query(F.data == "admin_manage_admins")
 async def list_admin_access(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
-    """List current authorized admin numerical IDs and allow adding or deleting any admin."""
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    """List current authorized admin numerical IDs and allow adding or deleting ordinary admins. Super Admin only."""
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! مدیریت مدیران منحصراً در اختیار مدیر ارشد (Super Admin) است.", show_alert=True)
 
-    static_ids = settings.ADMIN_TELEGRAM_IDS
+    static_ids = list(getattr(settings, "ADMIN_TELEGRAM_IDS", []) or [])
     db_admins_res = await db_session.execute(
         select(User).where(User.role.in_([UserRole.SUPER_ADMIN, UserRole.ADMIN]))
     )
@@ -3393,9 +3445,13 @@ async def list_admin_access(callback: CallbackQuery, db_user: User, db_session: 
     for tg_id, user_obj in admin_dict.items():
         is_self = (tg_id == db_user.telegram_id)
         self_tag = " <i>(اکانت شما)</i>" if is_self else ""
-        u_tag = f"(@{user_obj.username})" if user_obj and user_obj.username else ""
-        role_label = user_obj.role if user_obj else "admin"
-        text += f"• <code>{tg_id}</code> {u_tag} — نقش: <b>{role_label}</b>{self_tag}\n"
+        u_tag = f"(@{html.escape(user_obj.username)})" if user_obj and user_obj.username else ""
+        role_label = (
+            "super_admin"
+            if (tg_id in static_ids or (user_obj and user_obj.role in (UserRole.SUPER_ADMIN, "super_admin")))
+            else (user_obj.role if user_obj else "admin")
+        )
+        text += f"• <code>{tg_id}</code> {u_tag} — نقش: <b>{html.escape(str(role_label))}</b>{self_tag}\n"
 
     text += (
         "\n💡 <b>اقدامات مدیریت:</b>\n"
@@ -3410,9 +3466,14 @@ async def list_admin_access(callback: CallbackQuery, db_user: User, db_session: 
         ]
     ]
 
-    # Show a direct demote button for every admin EXCEPT the current user themselves
+    # Show a direct demote button ONLY for ordinary admins (never self, never SUPER_ADMIN / primary owners)
     for tg_id, user_obj in admin_dict.items():
-        if tg_id != db_user.telegram_id:
+        is_protected_owner = (
+            tg_id == db_user.telegram_id
+            or tg_id in static_ids
+            or (user_obj and user_obj.role in (UserRole.SUPER_ADMIN, "super_admin"))
+        )
+        if not is_protected_owner:
             u_label = f"@{user_obj.username}" if user_obj and user_obj.username else str(tg_id)
             buttons.append([
                 InlineKeyboardButton(text=f"🚫 عزل ادمین: {u_label}", callback_data=f"admin_ask_delete:{tg_id}")
@@ -3425,32 +3486,33 @@ async def list_admin_access(callback: CallbackQuery, db_user: User, db_session: 
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
+    try:
+        await callback.answer()
+    except Exception:
+        pass
 
 
 @router.callback_query(F.data == "admin_prompt_demote_admin")
 async def prompt_demote_admin(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
-    """Show dedicated menu for demoting/dismissing an admin."""
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    """Show dedicated menu for demoting/dismissing an ordinary admin. Super Admin only."""
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به عزل مدیران است.", show_alert=True)
 
-    static_ids = settings.ADMIN_TELEGRAM_IDS
+    static_ids = list(getattr(settings, "ADMIN_TELEGRAM_IDS", []) or [])
     db_admins_res = await db_session.execute(
-        select(User).where(User.role.in_([UserRole.SUPER_ADMIN, UserRole.ADMIN]))
+        select(User).where(User.role == UserRole.ADMIN)
     )
     db_admins = list(db_admins_res.scalars().all())
 
-    admin_dict = {}
-    for aid in static_ids:
-        admin_dict[aid] = None
-    for da in db_admins:
-        admin_dict[da.telegram_id] = da
-
-    other_admins = {tg_id: u for tg_id, u in admin_dict.items() if tg_id != db_user.telegram_id}
+    other_admins = {
+        da.telegram_id: da
+        for da in db_admins
+        if da.telegram_id != db_user.telegram_id and da.telegram_id not in static_ids
+    }
 
     text = (
         "🚫 <b>منوی عزل مدیران:</b>\n\n"
-        "برای عزل و لغو دسترسی هر یک از ادمین‌ها، می‌توانید روی دکمه مربوط به او کلیک کنید "
+        "برای عزل و لغو دسترسی هر یک از ادمین‌های عادی، می‌توانید روی دکمه مربوط به او کلیک کنید "
         "یا دکمه «✏️ ورود شناسه یا یوزرنیم» را انتخاب نمایید.\n\n"
     )
 
@@ -3463,7 +3525,7 @@ async def prompt_demote_admin(callback: CallbackQuery, db_user: User, db_session
                 InlineKeyboardButton(text=f"🚫 عزل {u_label}", callback_data=f"admin_ask_delete:{tg_id}")
             ])
     else:
-        text += "ℹ️ <i>در حال حاضر ادمین دیگری به غیر از شما در سیستم وجود ندارد.</i>\n"
+        text += "ℹ️ <i>در حال حاضر ادمین عادی قابل عزلی در سیستم وجود ندارد.</i>\n"
 
     buttons.append([
         InlineKeyboardButton(text="✏️ ورود شناسه یا یوزرنیم جهت عزل", callback_data="admin_demote_by_input")
@@ -3482,9 +3544,9 @@ async def prompt_demote_admin(callback: CallbackQuery, db_user: User, db_session
 
 @router.callback_query(F.data == "admin_demote_by_input")
 async def prompt_demote_admin_input(callback: CallbackQuery, state: FSMContext, db_user: User):
-    """Prompt current admin to enter numerical Telegram ID or @username to demote."""
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    """Prompt super admin to enter numerical Telegram ID or @username to demote."""
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز است.", show_alert=True)
 
     await state.set_state(AdminState.entering_demote_admin_id)
     text = (
@@ -3509,9 +3571,10 @@ async def process_demote_admin_input(
     db_user: User,
     db_session: AsyncSession,
 ):
-    """Process numerical ID or @username for demoting an admin."""
-    if not is_admin(db_user):
-        return await message.answer("دسترسی غیرمجاز.")
+    """Process numerical ID or @username for demoting an ordinary admin. Super Admin only."""
+    if not is_super_admin(db_user):
+        await state.clear()
+        return await message.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به عزل مدیران است.")
 
     text_input = (message.text or "").strip()
     target_user = None
@@ -3545,15 +3608,22 @@ async def process_demote_admin_input(
             ])
         )
 
-    # 1. Update in DB
+    if (
+        (target_user and target_user.role in (UserRole.SUPER_ADMIN, "super_admin"))
+        or (target_tg_id and target_tg_id in settings.ADMIN_TELEGRAM_IDS)
+    ):
+        await state.clear()
+        return await message.answer(
+            "⛔️ امکان عزل مدیر ارشد (Super Admin / مالک اصلی سامانه) از طریق ربات وجود ندارد!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔙 بازگشت به لیست مدیران", callback_data="admin_manage_admins")]
+            ])
+        )
+
+    # Update role in DB only (protected owners in ADMIN_TELEGRAM_IDS cannot be demoted here)
     if target_user:
         target_user.role = UserRole.CUSTOMER
         await db_session.commit()
-
-    # 2. Remove from settings and .env
-    if target_tg_id and target_tg_id in settings.ADMIN_TELEGRAM_IDS:
-        settings.ADMIN_TELEGRAM_IDS = [x for x in settings.ADMIN_TELEGRAM_IDS if x != target_tg_id]
-        sync_admin_ids_to_env()
 
     await state.clear()
 
@@ -3571,9 +3641,9 @@ async def process_demote_admin_input(
 
 @router.callback_query(F.data.startswith("admin_ask_delete:"))
 async def ask_delete_admin(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
-    """Ask for confirmation before deleting/demoting an admin."""
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    """Ask for confirmation before deleting/demoting an admin. Super Admin only."""
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز است.", show_alert=True)
 
     target_tg_id = int(callback.data.split(":")[1])
     if target_tg_id == db_user.telegram_id:
@@ -3581,6 +3651,12 @@ async def ask_delete_admin(callback: CallbackQuery, db_user: User, db_session: A
 
     user_res = await db_session.execute(select(User).where(User.telegram_id == target_tg_id))
     target_user = user_res.scalar_one_or_none()
+    if (
+        (target_user and target_user.role in (UserRole.SUPER_ADMIN, "super_admin"))
+        or target_tg_id in settings.ADMIN_TELEGRAM_IDS
+    ):
+        return await callback.answer("⛔️ امکان عزل مدیر ارشد (Super Admin) وجود ندارد.", show_alert=True)
+
     u_label = f"@{html.escape(target_user.username)} ({target_tg_id})" if target_user and target_user.username else str(target_tg_id)
 
     text = (
@@ -3604,9 +3680,9 @@ async def ask_delete_admin(callback: CallbackQuery, db_user: User, db_session: A
 @router.callback_query(F.data.startswith("admin_do_delete:"))
 @router.callback_query(F.data.startswith("admin_demote:"))
 async def do_delete_admin(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
-    """Execute deletion/demotion of admin from DB, memory, and .env file."""
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    """Execute deletion/demotion of an ordinary admin from DB. Super Admin only."""
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! فقط مدیر ارشد مجاز به عزل مدیران است.", show_alert=True)
 
     raw_arg = callback.data.split(":")[1]
     # Handle either telegram_id int or User UUID
@@ -3626,15 +3702,16 @@ async def do_delete_admin(callback: CallbackQuery, db_user: User, db_session: As
     if target_tg_id == db_user.telegram_id:
         return await callback.answer("شما نمی‌توانید اکانت خودتان را عزل کنید.", show_alert=True)
 
-    # 1. Update in DB
+    if (
+        (target_user and target_user.role in (UserRole.SUPER_ADMIN, "super_admin"))
+        or (target_tg_id and target_tg_id in settings.ADMIN_TELEGRAM_IDS)
+    ):
+        return await callback.answer("⛔️ امکان عزل مدیر ارشد (Super Admin / مالک اصلی) وجود ندارد.", show_alert=True)
+
+    # Update role in DB
     if target_user:
         target_user.role = UserRole.CUSTOMER
         await db_session.commit()
-
-    # 2. Remove from settings and .env
-    if target_tg_id and target_tg_id in settings.ADMIN_TELEGRAM_IDS:
-        settings.ADMIN_TELEGRAM_IDS = [x for x in settings.ADMIN_TELEGRAM_IDS if x != target_tg_id]
-        sync_admin_ids_to_env()
 
     await callback.answer(f"کاربر {target_tg_id or ''} با موفقیت عزل شد و دسترسی مدیریت لغو گردید.", show_alert=True)
     return await list_admin_access(callback, db_user, db_session)
@@ -3645,9 +3722,9 @@ demote_admin_handler = do_delete_admin
 
 @router.callback_query(F.data == "admin_prompt_add_admin")
 async def prompt_add_admin_id(callback: CallbackQuery, state: FSMContext, db_user: User):
-    """Prompt current admin to enter the new user's numerical Telegram ID or @username."""
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    """Prompt super admin to enter the new user's numerical Telegram ID or @username."""
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! افزودن ادمین منحصراً در اختیار مدیر ارشد است.", show_alert=True)
 
     await state.set_state(AdminState.entering_new_admin_id)
     text = (
@@ -3668,8 +3745,8 @@ async def prompt_add_admin_id(callback: CallbackQuery, state: FSMContext, db_use
 
 @router.message(AdminState.entering_new_admin_id)
 async def process_new_admin_id(message: Message, state: FSMContext, db_user: User, db_session: AsyncSession):
-    """Process numerical ID or @username, find/create user, promote to ADMIN role and sync to .env."""
-    if not is_admin(db_user):
+    """Process numerical ID or @username, find/create user, and promote to ADMIN role in DB only (never Super Admin)."""
+    if not is_super_admin(db_user):
         await state.clear()
         return
 
@@ -3682,12 +3759,13 @@ async def process_new_admin_id(message: Message, state: FSMContext, db_user: Use
         target_user = res.scalar_one_or_none()
         if not target_user:
             return await message.answer(
-                f"❌ <b>کاربری با نام کاربری @{uname} در سیستم یافت نشد.</b>\n\n"
+                f"❌ <b>کاربری با نام کاربری @{html.escape(uname)} در سیستم یافت نشد.</b>\n\n"
                 "کاربر برای شناسایی با نام کاربری باید حداقل یکبار دکمه /start ربات را زده باشد، "
                 "یا می‌توانید مستقیماً شناسه عددی او را وارد فرمایید:",
                 parse_mode="HTML"
             )
-        target_user.role = UserRole.ADMIN
+        if target_user.role not in (UserRole.SUPER_ADMIN, "super_admin"):
+            target_user.role = UserRole.ADMIN
         target_tg_id = target_user.telegram_id
     else:
         clean_digits = query.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧۸۹", "01234567890123456789"))
@@ -3714,20 +3792,16 @@ async def process_new_admin_id(message: Message, state: FSMContext, db_user: Use
             await db_session.flush()
             wallet = Wallet(user_id=target_user.id, balance_irr=0)
             db_session.add(wallet)
-        else:
+        elif target_user.role not in (UserRole.SUPER_ADMIN, "super_admin"):
             target_user.role = UserRole.ADMIN
 
-    # Sync with settings and .env
-    if target_tg_id not in settings.ADMIN_TELEGRAM_IDS:
-        settings.ADMIN_TELEGRAM_IDS.append(target_tg_id)
-        sync_admin_ids_to_env()
-
+    # Do NOT append ordinary bot admins to settings.ADMIN_TELEGRAM_IDS (which grants SUPER_ADMIN)
     await db_session.commit()
     await state.clear()
 
     u_tag = f"(@{html.escape(target_user.username)})" if target_user.username else ""
     text = (
-        f"✅ <b>کاربر <code>{target_tg_id}</code> {u_tag} با موفقیت به عنوان ادمین ثبت شد!</b>\n\n"
+        f"✅ <b>کاربر <code>{target_tg_id}</code> {u_tag} با موفقیت به عنوان ادمین (نقش ADMIN) ثبت شد!</b>\n\n"
         f"از این پس این کاربر با ارسال دستور <code>/start</code> یا <code>/admin</code> به پنل مدیریت دسترسی دارد.\n"
         f"هیچ کاربر متفرقه‌ای دسترسی نخواهد داشت."
     )
@@ -3795,12 +3869,15 @@ async def process_wallet_user_search(message: Message, state: FSMContext, db_use
     wallet = await wallet_svc.get_or_create_wallet(target_user.id)
     balance_toman = wallet.balance_toman
 
-    await state.set_state(AdminState.entering_balance_adjustment)
-    await state.update_data(
-        target_user_id=str(target_user.id),
-        target_tg_id=target_user.telegram_id,
-        target_username=target_user.username,
-    )
+    if is_super_admin(db_user):
+        await state.set_state(AdminState.entering_balance_adjustment)
+        await state.update_data(
+            target_user_id=str(target_user.id),
+            target_tg_id=target_user.telegram_id,
+            target_username=target_user.username,
+        )
+    else:
+        await state.clear()
 
     active_subs_count = (await db_session.execute(
         select(func.count(Subscription.id)).where(
@@ -3809,8 +3886,8 @@ async def process_wallet_user_search(message: Message, state: FSMContext, db_use
         )
     )).scalar_one()
 
-    u_tag = f"@{target_user.username}" if target_user.username else "ندارد"
-    first_name = target_user.first_name or "کاربر"
+    u_tag = f"@{html.escape(target_user.username)}" if target_user.username else "ندارد"
+    first_name = html.escape(target_user.first_name or "کاربر")
     role_fa = "💼 نماینده (Reseller)" if target_user.role == UserRole.RESELLER else ("👑 مدیر" if target_user.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN) else "👤 مشتری عادی")
     status_fa = "🔴 مسدود (Banned)" if target_user.is_banned else "🟢 فعال"
 
@@ -3829,10 +3906,12 @@ async def process_wallet_user_search(message: Message, state: FSMContext, db_use
     reseller_btn_text = "👤 تبدیل به کاربر عادی" if target_user.role == UserRole.RESELLER else "💼 ارتقا به نماینده (Reseller)"
     ban_btn_text = "🟢 رفع مسدودیت (Unban)" if target_user.is_banned else "🚫 مسدود کردن (Ban)"
 
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [
+    kb_rows = []
+    if is_super_admin(db_user):
+        kb_rows.append([
             InlineKeyboardButton(text="💳 شارژ / کسر موجودی کیف پول", callback_data=f"admin_user_charge:{target_user.id}"),
-        ],
+        ])
+    kb_rows.extend([
         [
             InlineKeyboardButton(text=reseller_btn_text, callback_data=f"admin_toggle_reseller:{target_user.id}"),
             InlineKeyboardButton(text=ban_btn_text, callback_data=f"admin_toggle_ban:{target_user.id}"),
@@ -3844,6 +3923,7 @@ async def process_wallet_user_search(message: Message, state: FSMContext, db_use
             InlineKeyboardButton(text="🔙 بازگشت به داشبورد", callback_data="admin_refresh_dashboard"),
         ],
     ])
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
     await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
 
@@ -3855,10 +3935,10 @@ async def process_wallet_balance_adjustment(
     db_user: User,
     db_session: AsyncSession,
 ):
-    """Adjust user wallet balance, record double-entry accounting, and notify customer."""
-    if not is_admin(db_user):
+    """Adjust user wallet balance, record double-entry accounting, and notify customer. Super Admin only."""
+    if not is_super_admin(db_user):
         await state.clear()
-        return
+        return await message.answer("⛔️ دسترسی غیرمجاز! تغییر دستی موجودی کیف پول منحصراً در اختیار مدیر ارشد است.")
 
     # If user sent any slash command, cancel state and handle command
     msg_text = (message.text or "").strip()
@@ -3868,9 +3948,21 @@ async def process_wallet_balance_adjustment(
             from app.bot.handlers.start import handle_start
             from aiogram.filters import CommandObject
             cmd = CommandObject(prefix="/", command="start", args="")
-            return await handle_start(message, cmd, state, db_user, db_session)
+            return await handle_start(
+                message=message,
+                command=cmd,
+                db_user=db_user,
+                db_session=db_session,
+                bot=bot,
+                state=state,
+            )
         elif msg_text.startswith("/admin"):
-            return await open_admin_panel(message, state, db_user, db_session)
+            return await open_admin_panel(
+                message=message,
+                db_user=db_user,
+                db_session=db_session,
+                state=state,
+            )
         return await message.answer("عملیات تغییر موجودی لغو شد.")
 
     data = await state.get_data()
@@ -4040,9 +4132,9 @@ async def list_all_users_admin(callback: CallbackQuery, db_user: User, db_sessio
             text += f"   📦 اشتراک‌ها (<b>{len(subs)} مورد</b>):\n"
             for s_idx, s in enumerate(subs, 1):
                 srv = await db_session.get(Server, s.server_id) if s.server_id else None
-                loc_name = srv.location_name if srv else "نامشخص"
-                flag = srv.flag_emoji if srv else "🌐"
-                proto = (s.protocol or "VLESS").upper()
+                loc_name = html.escape(srv.location_name if srv and srv.location_name else "نامشخص")
+                flag = html.escape(srv.flag_emoji if srv and srv.flag_emoji else "🌐")
+                proto = html.escape((s.protocol or "VLESS").upper())
 
                 used_gb = (s.traffic_used_bytes or 0) / (1024 ** 3)
                 limit_gb = (s.traffic_limit_bytes or 0) / (1024 ** 3)
@@ -4142,9 +4234,9 @@ async def show_admin_user_detail(callback: CallbackQuery, state: FSMContext, db_
         text += "<b>📦 جزئیات سرویس‌ها و لوکیشن‌های این کاربر:</b>\n"
         for idx, s in enumerate(subs, 1):
             srv = await db_session.get(Server, s.server_id) if s.server_id else None
-            loc_name = srv.location_name if srv else "نامشخص"
-            flag = srv.flag_emoji if srv else "🌐"
-            proto = (s.protocol or "VLESS").upper()
+            loc_name = html.escape(srv.location_name if srv and srv.location_name else "نامشخص")
+            flag = html.escape(srv.flag_emoji if srv and srv.flag_emoji else "🌐")
+            proto = html.escape((s.protocol or "VLESS").upper())
             used_gb = (s.traffic_used_bytes or 0) / (1024 ** 3)
             limit_gb = (s.traffic_limit_bytes or 0) / (1024 ** 3)
             if s.expires_at:
@@ -4159,7 +4251,7 @@ async def show_admin_user_detail(callback: CallbackQuery, state: FSMContext, db_
             status_fa_sub = "🟢 فعال" if s.status == SubscriptionStatus.ACTIVE else "🔴 غیرفعال"
             text += (
                 f"  {idx}) {flag} <b>{loc_name}</b> ({proto}) | {status_fa_sub}\n"
-                f"     🏷 ایمیل: <code>{s.client_email}</code>\n"
+                f"     🏷 ایمیل: <code>{html.escape(str(s.client_email or ''))}</code>\n"
                 f"     📊 مصرف: <b>{used_gb:.1f}</b> از <b>{limit_gb:.1f} GB</b>\n"
                 f"     ⏳ زمان: <b>{exp_str}</b>\n"
             )
@@ -4195,8 +4287,8 @@ async def show_admin_user_detail(callback: CallbackQuery, state: FSMContext, db_
 
 @router.callback_query(F.data.startswith("admin_user_charge:"))
 async def prompt_user_charge_amount(callback: CallbackQuery, state: FSMContext, db_user: User, db_session: AsyncSession):
-    if not is_admin(db_user):
-        return await callback.answer("دسترسی غیرمجاز", show_alert=True)
+    if not is_super_admin(db_user):
+        return await callback.answer("⛔️ دسترسی غیرمجاز! تغییر دستی موجودی کیف پول منحصراً در اختیار مدیر ارشد است.", show_alert=True)
     target_user_id = uuid.UUID(callback.data.split(":")[1])
     target_user = await db_session.get(User, target_user_id)
     if not target_user:
@@ -4229,6 +4321,11 @@ async def toggle_user_reseller(callback: CallbackQuery, db_user: User, db_sessio
     target_user = await db_session.get(User, target_user_id)
     if not target_user:
         return await callback.answer("کاربر یافت نشد", show_alert=True)
+    if (
+        target_user.role in (UserRole.SUPER_ADMIN, "super_admin", UserRole.ADMIN, "admin")
+        or target_user.telegram_id in settings.ADMIN_TELEGRAM_IDS
+    ):
+        return await callback.answer("⛔️ امکان تغییر نقش مدیران از این بخش وجود ندارد.", show_alert=True)
 
     if target_user.role == UserRole.RESELLER:
         target_user.role = UserRole.CUSTOMER
@@ -4250,6 +4347,13 @@ async def toggle_user_ban(callback: CallbackQuery, db_user: User, db_session: As
     target_user = await db_session.get(User, target_user_id)
     if not target_user:
         return await callback.answer("کاربر یافت نشد", show_alert=True)
+    if (
+        target_user.role in (UserRole.SUPER_ADMIN, "super_admin")
+        or target_user.telegram_id in settings.ADMIN_TELEGRAM_IDS
+    ):
+        return await callback.answer("⛔️ امکان مسدود کردن مدیر ارشد وجود ندارد.", show_alert=True)
+    if target_user.role in (UserRole.ADMIN, "admin") and not is_super_admin(db_user):
+        return await callback.answer("⛔️ فقط مدیر ارشد مجاز به مسدود کردن مدیران دیگر است.", show_alert=True)
 
     target_user.is_banned = not target_user.is_banned
     status_msg = "کاربر مسدود (Ban) شد." if target_user.is_banned else "مسدودیت کاربر رفع شد (Unban)."
@@ -4379,10 +4483,10 @@ async def view_admin_sub_detail(callback: CallbackQuery, db_user: User, db_sessi
 
     text = (
         f"🛠 <b>جزئیات اشتراک VPN:</b>\n\n"
-        f"👤 کاربر: <b>{user.first_name if user else 'نامشخص'}</b> (<code>{user.telegram_id if user else 'ندارد'}</code>)\n"
-        f"📧 ایمیل/شناسه: <code>{sub.client_email}</code>\n"
-        f"🌍 سرور: <b>{server.flag_emoji if server else ''} {server.location_name if server else 'نامشخص'}</b>\n"
-        f"🔒 پروتکل: <b>{sub.protocol.upper()}</b>\n"
+        f"👤 کاربر: <b>{html.escape(user.first_name or 'نامشخص') if user else 'نامشخص'}</b> (<code>{user.telegram_id if user else 'ندارد'}</code>)\n"
+        f"📧 ایمیل/شناسه: <code>{html.escape(str(sub.client_email or ''))}</code>\n"
+        f"🌍 سرور: <b>{html.escape(str(server.flag_emoji or '')) if server else ''} {html.escape(str(server.location_name or 'نامشخص')) if server else 'نامشخص'}</b>\n"
+        f"🔒 پروتکل: <b>{html.escape(str(sub.protocol or '').upper())}</b>\n"
         f"📊 مصرف ترافیک: <b>{used_gb:.2f} از {limit_gb} گیگابایت</b>\n"
         f"⏳ تاریخ انقضا: <code>{expiry_str}</code>\n"
         f"🔐 وضعیت: <b>{status_icon}</b>\n\n"
@@ -4412,12 +4516,19 @@ async def view_admin_sub_detail(callback: CallbackQuery, db_user: User, db_sessi
             InlineKeyboardButton(text="🔙 بازگشت به لیست", callback_data="admin_manage_subs"),
         ],
     ])
-    await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
-    await callback.answer()
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+    try:
+        await callback.answer()
+    except Exception:
+        pass
 
 
 async def _sync_sub_to_remote_panel(sub: Subscription, db_session: AsyncSession) -> tuple[bool, str]:
     """Sync subscription state, traffic limit, expiry, enable status and sub token to 3X-UI panel."""
+    client = None
     try:
         panel = await db_session.get(Panel, sub.panel_id)
         inbound = await db_session.get(Inbound, sub.inbound_id)
@@ -4444,7 +4555,7 @@ async def _sync_sub_to_remote_panel(sub: Subscription, db_session: AsyncSession)
             id=sub.client_uuid,
             email=sub.client_email,
             flow="xtls-rprx-vision" if (sub.protocol or "").lower() == "vless" else "",
-            limitIp=inbound.max_clients or 2,
+            limitIp=2,
             totalGB=int(sub.traffic_limit_bytes or 0),
             expiryTime=expiry_ms,
             enable=(sub.status == SubscriptionStatus.ACTIVE),
@@ -4455,6 +4566,12 @@ async def _sync_sub_to_remote_panel(sub: Subscription, db_session: AsyncSession)
     except Exception as exc:
         logger.warning(f"Failed to sync subscription {sub.id} to panel: {exc}")
         return False, str(exc)
+    finally:
+        if client is not None:
+            try:
+                await client.close()
+            except Exception:
+                pass
 
 
 @router.callback_query(F.data.startswith("admin_sub_add_traffic:"))
@@ -4569,8 +4686,6 @@ async def admin_sub_reset_sub(callback: CallbackQuery, db_user: User, db_session
 
     await callback.answer(msg, show_alert=True)
     await view_admin_sub_detail(callback, db_user, db_session)
-    await callback.answer("✅ لینک سابسکریپشن کاربر با موفقیت تغییر کرد و توکن جدید صادر شد!", show_alert=True)
-    await view_admin_sub_detail(callback, db_user, db_session)
 
 
 @router.callback_query(F.data.startswith("admin_sub_get_qr:"))
@@ -4586,10 +4701,10 @@ async def admin_sub_get_qr(callback: CallbackQuery, db_user: User, db_session: A
     qr_file = BufferedInputFile(qr_buf.getvalue(), filename="sub_qrcode.png")
     caption = (
         f"📱 <b>کانفیگ و بارکد اتصال:</b>\n\n"
-        f"🌍 لوکیشن: <b>{conn['flag']} {conn['location']}</b>\n"
-        f"🔒 پروتکل: <b>{conn['protocol']}</b>\n\n"
-        f"🔗 <b>کانفیگ مستقیم:</b>\n<code>{conn['direct_link']}</code>\n\n"
-        f"📱 <b>لینک ساب:</b>\n<code>{conn['subscription_url']}</code>"
+        f"🌍 لوکیشن: <b>{html.escape(str(conn.get('flag', '')))} {html.escape(str(conn.get('location', '')))}</b>\n"
+        f"🔒 پروتکل: <b>{html.escape(str(conn.get('protocol', '')))}</b>\n\n"
+        f"🔗 <b>کانفیگ مستقیم:</b>\n<code>{html.escape(str(conn.get('direct_link', '')))}</code>\n\n"
+        f"📱 <b>لینک ساب:</b>\n<code>{html.escape(str(conn.get('subscription_url', '')))}</code>"
     )
     await callback.message.answer_photo(photo=qr_file, caption=caption, parse_mode="HTML")
     await callback.answer()
@@ -4660,11 +4775,13 @@ async def start_add_coupon(callback: CallbackQuery, state: FSMContext, db_user: 
 async def process_coupon_code(message: Message, state: FSMContext, db_user: User):
     if not is_admin(db_user):
         return
-    code = message.text.strip().upper()
+    code = (message.text or "").strip().upper()
+    if not code:
+        return await message.answer("⚠️ لطفاً یک کد تخفیف متنی معتبر وارد نمایید:")
     await state.update_data(coupon_code=code)
     await state.set_state(AdminState.coupon_entering_percent)
     await message.answer(
-        f"کد: <code>{code}</code> ثبت شد.\n\n"
+        f"کد: <code>{html.escape(code)}</code> ثبت شد.\n\n"
         "📊 <b>مرحله ۲ از ۳:</b>\nلطفاً <b>درصد تخفیف</b> را به عدد وارد نمایید:\n(مثال: برای ۲۰ درصد تخفیف عدد <code>20</code> را بفرستید)",
         parse_mode="HTML"
     )
@@ -4675,7 +4792,7 @@ async def process_coupon_percent(message: Message, state: FSMContext, db_user: U
     if not is_admin(db_user):
         return
     try:
-        pct = int(message.text.strip())
+        pct = int((message.text or "").strip())
         if not (1 <= pct <= 100):
             raise ValueError()
     except ValueError:
@@ -4695,7 +4812,7 @@ async def process_coupon_max_uses(message: Message, state: FSMContext, db_user: 
     if not is_admin(db_user):
         return
     try:
-        max_u = int(message.text.strip())
+        max_u = int((message.text or "").strip())
         if max_u <= 0:
             raise ValueError()
     except ValueError:
@@ -4728,7 +4845,7 @@ async def process_coupon_max_uses(message: Message, state: FSMContext, db_user: 
     ])
     await message.answer(
         f"✅ <b>کد تخفیف با موفقیت ایجاد شد!</b>\n\n"
-        f"🎟 کد: <code>{code}</code>\n"
+        f"🎟 کد: <code>{html.escape(code)}</code>\n"
         f"📊 میزان تخفیف: <b>{pct}%</b>\n"
         f"👥 سقف استفاده: <b>{max_u} بار</b>",
         reply_markup=kb,
@@ -4821,15 +4938,8 @@ async def admin_view_tickets(callback: CallbackQuery, db_user: User, db_session:
 @router.callback_query(F.data.startswith("adm_tk_dtl:") | F.data.startswith("admin_ticket_detail:"))
 async def admin_ticket_detail(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
     """View ticket conversation history and options to reply or close/reopen."""
-    try:
-        await callback.answer()
-    except Exception:
-        pass
-
     if not is_admin(db_user):
         return await callback.answer("دسترسی غیرمجاز", show_alert=True)
-
-    import html
 
     ticket_id_str = callback.data.split(":")[1]
     try:
@@ -4846,10 +4956,15 @@ async def admin_ticket_detail(callback: CallbackQuery, db_user: User, db_session
     if not ticket:
         return await callback.answer("تیکت یافت نشد.", show_alert=True)
 
+    try:
+        await callback.answer()
+    except Exception:
+        pass
+
     user = ticket.user
     customer_tg = user.telegram_id if user else 0
     raw_customer_name = f"{user.first_name} (@{user.username})" if (user and user.username) else (user.first_name if user else "ناشناس")
-    customer_name = html.escape(raw_customer_name)
+    customer_name = html.escape(raw_customer_name or "ناشناس")
     subject_safe = html.escape(ticket.subject or "بدون موضوع")
     category_safe = html.escape(ticket.category or "عمومی")
 
@@ -4861,7 +4976,7 @@ async def admin_ticket_detail(callback: CallbackQuery, db_user: User, db_session
         TicketStatus.RESOLVED: "✅ حل شده",
     }.get(ticket.status, ticket.status)
 
-    text = (
+    header = (
         f"🎫 <b>جزئیات تیکت شماره #{ticket.id.hex[:6]}</b>\n\n"
         f"👤 <b>کاربر:</b> {customer_name}\n"
         f"🆔 <b>شناسه عددی کاربر:</b> <code>{customer_tg}</code>\n"
@@ -4872,15 +4987,28 @@ async def admin_ticket_detail(callback: CallbackQuery, db_user: User, db_session
         f"💬 <b>تاریخچه پیام‌ها ({len(ticket.messages)} پیام):</b>\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
     )
+    footer = "━━━━━━━━━━━━━━━━━━━\n<i>جهت پاسخ می‌توانید روی دکمه زیر کلیک کنید یا مستقیماً روی پیام تیکت Reply دهید.</i>"
 
-    for msg in ticket.messages:
+    # Keep total Telegram message strictly under 3900 characters, prioritizing the newest messages
+    max_body_len = max(500, 3850 - len(header) - len(footer))
+    entries = []
+    used_len = 0
+    truncated = False
+    for msg in reversed(ticket.messages):
         sender_lbl = "👤 <b>کاربر:</b>" if msg.sender_type == "CUSTOMER" else "👑 <b>پشتیبانی/مدیریت:</b>"
         attach_note = " 📎 <i>[دارای پیوست]</i>" if msg.attachment_file_id else ""
         msg_time = msg.created_at.strftime("%H:%M")
-        safe_msg_text = html.escape(msg.text or "")
-        text += f"{sender_lbl} ({msg_time}){attach_note}\n{safe_msg_text}\n\n"
+        safe_msg_text = html.escape((msg.text or "")[:800])
+        entry = f"{sender_lbl} ({msg_time}){attach_note}\n{safe_msg_text}\n\n"
+        if used_len + len(entry) > max_body_len:
+            truncated = True
+            break
+        entries.append(entry)
+        used_len += len(entry)
 
-    text += "━━━━━━━━━━━━━━━━━━━\n<i>جهت پاسخ می‌توانید روی دکمه زیر کلیک کنید یا مستقیماً روی پیام تیکت Reply دهید.</i>"
+    entries.reverse()
+    trunc_note = "<i>... (پیام‌های قدیمی‌تر جهت جلوگیری از محدودیت طول تلگرام خلاصه شدند)</i>\n\n" if truncated else ""
+    text = f"{header}{trunc_note}{''.join(entries)}{footer}"
 
     kb_rows = [
         [

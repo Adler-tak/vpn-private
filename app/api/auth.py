@@ -120,8 +120,6 @@ async def get_current_admin(
         token = auth_header.credentials
     elif "admin_token" in request.cookies:
         token = request.cookies.get("admin_token")
-    elif "token" in request.query_params:
-        token = request.query_params.get("token")
 
     if not token:
         raise HTTPException(
@@ -147,12 +145,13 @@ async def get_current_admin(
     user_res = await db.execute(select(User).where(User.telegram_id == tg_id))
     user = user_res.scalar_one_or_none()
     if not user:
-        # Create or fetch super admin placeholder if primary admin
+        # Create admin user placeholder; only grant SUPER_ADMIN if tg_id is in configured ADMIN_TELEGRAM_IDS
+        assigned_role = UserRole.SUPER_ADMIN if tg_id in settings.ADMIN_TELEGRAM_IDS else UserRole.ADMIN
         user = User(
             telegram_id=tg_id,
             username=payload.get("username"),
             first_name="Admin",
-            role=UserRole.SUPER_ADMIN,
+            role=assigned_role,
             referral_code=f"ADM{secrets.token_hex(4).upper()}",
         )
         db.add(user)

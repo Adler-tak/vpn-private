@@ -4,6 +4,7 @@ import secrets
 import uuid
 from typing import Optional, Tuple
 from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models.user import User, Wallet
 from app.database.models.subscription import Subscription
@@ -71,9 +72,28 @@ class UserService:
                     select(User).where(User.referral_code.in_(possible_codes))
                 )
                 ref_user = ref_user_res.scalar_one_or_none()
-                if ref_user and ref_user.telegram_id != telegram_id:  # Self-referral protection
-                    user.referred_by_id = ref_user.id
-                    updated = True
+                if (
+                    ref_user
+                    and ref_user.telegram_id != telegram_id
+                    and ref_user.id != user.id
+                    and ref_user.referred_by_id != user.id
+                ):  # Self-referral and circular referral protection
+                    # Also walk ancestor chain to prevent multi-hop referral cycles (A -> B -> C -> A)
+                    is_cycle = False
+                    cursor_id = ref_user.referred_by_id
+                    seen_ids = {user.id, ref_user.id}
+                    for _ in range(10):
+                        if cursor_id is None:
+                            break
+                        if cursor_id in seen_ids:
+                            is_cycle = True
+                            break
+                        seen_ids.add(cursor_id)
+                        ancestor = await self.session.get(User, cursor_id)
+                        cursor_id = ancestor.referred_by_id if ancestor else None
+                    if not is_cycle:
+                        user.referred_by_id = ref_user.id
+                        updated = True
 
             if updated:
                 await self.session.flush()
@@ -114,13 +134,28 @@ class UserService:
             referral_code=f"ref{secrets.token_hex(4)}",
             referred_by_id=referred_by_id,
         )
-        self.session.add(new_user)
-        await self.session.flush()
-
-        # Initialize wallet
-        wallet = Wallet(user_id=new_user.id, balance_irr=0)
-        self.session.add(wallet)
-        await self.session.flush()
+        try:
+            async with self.session.begin_nested():
+                self.session.add(new_user)
+                await self.session.flush()
+                wallet = Wallet(user_id=new_user.id, balance_irr=0)
+                self.session.add(wallet)
+                await self.session.flush()
+        except IntegrityError:
+            # Handle concurrent /start race gracefully by fetching the already-created user
+            existing_res = await self.session.execute(select(User).where(User.telegram_id == telegram_id))
+            existing_user = existing_res.scalar_one_or_none()
+            if existing_user:
+                wallet_res = await self.session.execute(select(Wallet).where(Wallet.user_id == existing_user.id))
+                if not wallet_res.scalar_one_or_none():
+                    try:
+                        async with self.session.begin_nested():
+                            self.session.add(Wallet(user_id=existing_user.id, balance_irr=0))
+                            await self.session.flush()
+                    except IntegrityError:
+                        pass
+                return existing_user, False
+            raise
 
         logger.info(f"Registered new user {new_user.telegram_id} (Role: {new_user.role})")
         return new_user, True

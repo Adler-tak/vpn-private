@@ -18,6 +18,7 @@ def get_active_bot_config() -> Tuple[str, Optional[str]]:
     """Fetch active bot token and proxy_url synchronously from DB or settings."""
     token = settings.BOT_TOKEN
     proxy = settings.TELEGRAM_PROXY if getattr(settings, "TELEGRAM_PROXY_ENABLED", False) else None
+    engine = None
     try:
         from sqlalchemy import create_engine, select
         from sqlalchemy.orm import Session
@@ -44,6 +45,12 @@ def get_active_bot_config() -> Tuple[str, Optional[str]]:
                     proxy = bot_row.proxy_url
     except Exception as e:
         logger.debug(f"Could not load active TelegramBot config from DB (sync): {e}")
+    finally:
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:
+                pass
 
     return token, proxy
 
@@ -85,8 +92,7 @@ async def get_active_bot_token_async() -> str:
 
 def create_bot(token: Optional[str] = None, proxy: Optional[str] = None) -> Bot:
     """Instantiate Aiogram Bot instance with proxy support."""
-    bot_token = get_active_bot_token()
-    _, bot_proxy = get_active_bot_config()
+    bot_token, bot_proxy = get_active_bot_config()
     final_token = token or bot_token
     final_proxy = proxy if proxy is not None else bot_proxy
 

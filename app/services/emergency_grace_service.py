@@ -74,14 +74,19 @@ class EmergencyGraceService:
 
         now = datetime.now(timezone.utc)
 
-        # 1. Update subscription traffic & duration
+        # 1. Update subscription traffic & duration (preserve any remaining validity!)
         base_limit = max(sub.traffic_limit_bytes or 0, sub.traffic_used_bytes or 0)
         sub.traffic_limit_bytes = base_limit + GRACE_TRAFFIC_BYTES
-        sub.expires_at = now + timedelta(hours=GRACE_HOURS)
+        cur_exp = sub.expires_at
+        if cur_exp and cur_exp.tzinfo is None:
+            cur_exp = cur_exp.replace(tzinfo=timezone.utc)
+        grace_exp = now + timedelta(hours=GRACE_HOURS)
+        sub.expires_at = max(cur_exp, grace_exp) if cur_exp else grace_exp
         sub.status = SubscriptionStatus.ACTIVE
         sub.last_grace_at = now
 
         # 2. Sync client status in panel if applicable
+        client = None
         try:
             panel = await session.get(Panel, sub.panel_id)
             inbound = await session.get(Inbound, sub.inbound_id)
@@ -103,7 +108,7 @@ class EmergencyGraceService:
                     id=sub.client_uuid,
                     email=sub.client_email,
                     flow="xtls-rprx-vision" if (sub.protocol or "").lower() == "vless" else "",
-                    limitIp=inbound.max_clients or 2,
+                    limitIp=2,
                     totalGB=int(sub.traffic_limit_bytes or 0),
                     expiryTime=expiry_ms,
                     enable=True,
@@ -115,6 +120,12 @@ class EmergencyGraceService:
             logger.error(f"Could not sync emergency grace to panel: {panel_err}")
             await session.rollback()
             return {"success": False, "message": f"خطا در برقراری اتصال با سرور جهت اعمال اتصال اضطراری: {panel_err}"}
+        finally:
+            if client is not None:
+                try:
+                    await client.close()
+                except Exception:
+                    pass
 
         await session.commit()
         await session.refresh(sub)

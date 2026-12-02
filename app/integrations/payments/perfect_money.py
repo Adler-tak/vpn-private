@@ -1,5 +1,6 @@
 """Perfect Money payment gateway implementation (SCI / API)."""
 import hashlib
+import hmac
 import logging
 import urllib.parse
 from typing import Any, Dict, Optional
@@ -89,27 +90,37 @@ class PerfectMoneyGateway(BasePaymentGateway):
         Validate incoming IPN V2_HASH from Perfect Money.
         MD5(PAYMENT_ID:PAYEE_ACCOUNT:PAYMENT_AMOUNT:PAYMENT_UNITS:PAYMENT_BATCH_NUM:PAYER_ACCOUNT:AlternatePassphraseHash:TIMESTAMPGMT)
         """
+        # Fail closed if passphrase is not configured
+        if not self.passphrase:
+            logger.error("Perfect Money passphrase is not configured; rejecting callback (fail-closed).")
+            return False
+
         payment_id = str(params.get("PAYMENT_ID") or "")
-        payee_account = str(params.get("PAYEE_ACCOUNT") or "")
+        payee_account = str(params.get("PAYEE_ACCOUNT") or "").strip()
         payment_amount = str(params.get("PAYMENT_AMOUNT") or "")
-        payment_units = str(params.get("PAYMENT_UNITS") or "")
-        payment_batch_num = str(params.get("PAYMENT_BATCH_NUM") or "")
+        payment_units = str(params.get("PAYMENT_UNITS") or "").strip()
+        payment_batch_num = str(params.get("PAYMENT_BATCH_NUM") or "").strip()
         payer_account = str(params.get("PAYER_ACCOUNT") or "")
         timestampgmt = str(params.get("TIMESTAMPGMT") or "")
         v2_hash = str(params.get("V2_HASH") or "").strip().upper()
 
-        # If no passphrase configured in test/sandbox, verify essential fields
-        if not self.passphrase:
-            return bool(payee_account == self.account_id and payment_batch_num)
+        if not v2_hash or not payment_batch_num:
+            return False
+        if payee_account != self.account_id:
+            logger.warning("Perfect Money PAYEE_ACCOUNT mismatch.")
+            return False
+        if payment_units.upper() != "USD":
+            logger.warning(f"Perfect Money unexpected PAYMENT_UNITS: {payment_units}")
+            return False
 
         passphrase_hash = hashlib.md5(self.passphrase.encode("utf-8")).hexdigest().upper()
         raw = f"{payment_id}:{payee_account}:{payment_amount}:{payment_units}:{payment_batch_num}:{payer_account}:{passphrase_hash}:{timestampgmt}"
         expected_hash = hashlib.md5(raw.encode("utf-8")).hexdigest().upper()
 
-        if expected_hash == v2_hash:
+        if hmac.compare_digest(expected_hash, v2_hash):
             return True
 
-        logger.warning(f"Perfect Money V2_HASH mismatch. Expected: {expected_hash}, got: {v2_hash}")
+        logger.warning("Perfect Money V2_HASH verification failed.")
         return False
 
     async def verify_payment(
@@ -120,17 +131,9 @@ class PerfectMoneyGateway(BasePaymentGateway):
     ) -> PaymentVerifyResult:
         """Verify payment parameters returned by callback/webhook."""
         meta = metadata or {}
-        batch_num = str(meta.get("PAYMENT_BATCH_NUM") or meta.get("batch") or "")
+        batch_num = str(meta.get("PAYMENT_BATCH_NUM") or meta.get("batch") or "").strip()
 
         if not self.validate_callback(meta):
-            # If batch num present and sandbox
-            if batch_num and getattr(settings, "ENVIRONMENT", "").lower() in ("test", "development"):
-                return PaymentVerifyResult(
-                    success=True,
-                    amount_irr=amount_irr,
-                    reference_id=batch_num,
-                    raw_response=meta,
-                )
             return PaymentVerifyResult(
                 success=False,
                 error_message="اعتبارسنجی امضای پرفکت مانی (V2_HASH) ناموفق بود.",
@@ -140,6 +143,6 @@ class PerfectMoneyGateway(BasePaymentGateway):
         return PaymentVerifyResult(
             success=True,
             amount_irr=amount_irr,
-            reference_id=batch_num or f"PM-BAT-{authority}",
+            reference_id=batch_num,
             raw_response=meta,
         )

@@ -14,6 +14,7 @@ from app.database.models.user import User, Wallet
 from app.database.models.subscription import Subscription
 from app.database.models.panel import Panel, Inbound
 from app.database.models.setting import SystemSetting
+from app.modules.wallets.service import WalletService
 from app.services.settings_service import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -192,6 +193,9 @@ class LuckyWheelService:
     @classmethod
     async def spin(cls, user: User, db: AsyncSession) -> Dict[str, Any]:
         """Execute spin for user, select prize, deliver reward, and save history."""
+        # Lock user row to serialize concurrent spin requests
+        await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+
         status = await cls.get_user_status(user.id, db)
         if not status.get("is_enabled"):
             return {
@@ -227,17 +231,32 @@ class LuckyWheelService:
         amount = int(chosen_prize.get("amount", 0))
         label = chosen_prize.get("label", "جایزه")
 
+        # Record Spin History BEFORE external panel HTTP calls to prevent double-spin race
+        spin_id = uuid.uuid4()
+        spin_record = LuckyWheelSpin(
+            id=spin_id,
+            user_id=user.id,
+            telegram_id=user.telegram_id,
+            prize_label=label,
+            prize_type=ptype,
+            prize_amount=amount,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(spin_record)
+        await db.flush()
+
         reward_detail = ""
         coupon_code = None
+        wallet_svc = WalletService(db)
 
-        # 1. Deliver Reward
+        # Deliver Reward
         if ptype == "wallet_irr" and amount > 0:
-            w_res = await db.execute(select(Wallet).where(Wallet.user_id == user.id))
-            wallet = w_res.scalars().first()
-            if not wallet:
-                wallet = Wallet(id=uuid.uuid4(), user_id=user.id, balance_irr=0)
-                db.add(wallet)
-            wallet.balance_irr += amount
+            await wallet_svc.credit(
+                user_id=user.id,
+                amount_irr=amount,
+                payment_id=f"WHEEL:{spin_id.hex[:8]}",
+                reason="LUCKY_WHEEL",
+            )
             toman_amount = amount // 10
             reward_detail = f"مبلغ {toman_amount:,} تومان به کیف پول شما اضافه شد."
 
@@ -256,6 +275,7 @@ class LuckyWheelService:
                 else:
                     active_sub.traffic_limit_bytes = active_sub.traffic_limit_bytes + traffic_bytes
                     reward_detail = f"حجم {amount} مگابایت به اشتراک فعال شما اضافه شد."
+                    client = None
                     try:
                         panel = await db.get(Panel, active_sub.panel_id)
                         inbound = await db.get(Inbound, active_sub.inbound_id)
@@ -277,7 +297,7 @@ class LuckyWheelService:
                                 id=active_sub.client_uuid,
                                 email=active_sub.client_email,
                                 flow="xtls-rprx-vision" if (active_sub.protocol or "").lower() == "vless" else "",
-                                limitIp=inbound.max_clients or 2,
+                                limitIp=2,
                                 totalGB=active_sub.traffic_limit_bytes,
                                 expiryTime=expiry_ms,
                                 enable=True,
@@ -286,15 +306,21 @@ class LuckyWheelService:
                             await adapter.update_client(remote_inb, active_sub.client_uuid, spec)
                     except Exception as sync_err:
                         logger.warning(f"Could not sync lucky wheel traffic to panel: {sync_err}")
+                    finally:
+                        if client is not None:
+                            try:
+                                await client.close()
+                            except Exception:
+                                pass
             else:
-                # Fallback: Credit wallet with equivalent value (e.g. 5,000 Toman)
-                w_res = await db.execute(select(Wallet).where(Wallet.user_id == user.id))
-                wallet = w_res.scalars().first()
-                if not wallet:
-                    wallet = Wallet(id=uuid.uuid4(), user_id=user.id, balance_irr=0)
-                    db.add(wallet)
-                fallback_irr = max(10000, (amount * 50) * 10) # 50 Toman per MB
-                wallet.balance_irr += fallback_irr
+                # Fallback: Credit wallet with realistic equivalent value (~3,000 Toman per GB)
+                fallback_irr = max(10000, (amount * 3000 // 1024) * 10)
+                await wallet_svc.credit(
+                    user_id=user.id,
+                    amount_irr=fallback_irr,
+                    payment_id=f"WHEEL-FB:{spin_id.hex[:8]}",
+                    reason="LUCKY_WHEEL",
+                )
                 reward_detail = f"چون اشتراک فعالی نداشتید، معادل ترافیک به مبلغ {fallback_irr // 10:,} تومان به کیف پول شما واریز شد."
 
         elif ptype == "coupon_percent" and amount > 0:
@@ -314,17 +340,6 @@ class LuckyWheelService:
         elif ptype == "empty":
             reward_detail = "متأسفانه این بار برنده نشدید! فردا حتماً دوباره تلاش کن 🍀"
 
-        # 2. Record Spin History
-        spin_record = LuckyWheelSpin(
-            id=uuid.uuid4(),
-            user_id=user.id,
-            telegram_id=user.telegram_id,
-            prize_label=label,
-            prize_type=ptype,
-            prize_amount=amount,
-            created_at=datetime.now(timezone.utc),
-        )
-        db.add(spin_record)
         await db.commit()
 
         logger.info(

@@ -21,15 +21,16 @@ class StripeGateway(BasePaymentGateway):
         self,
         secret_key: Optional[str] = None,
         publishable_key: Optional[str] = None,
-        currency: str = "USD",
-        exchange_rate_toman: int = 70000,
+        currency: Optional[str] = None,
+        exchange_rate_toman: Optional[int] = None,
         callback_url: Optional[str] = None,
     ):
         self.secret_key = str(secret_key or getattr(settings, "STRIPE_SECRET_KEY", "")).strip()
         self.publishable_key = str(publishable_key or getattr(settings, "STRIPE_PUBLISHABLE_KEY", "")).strip()
         self.currency = str(currency or getattr(settings, "STRIPE_CURRENCY", "USD")).strip().lower()
         try:
-            self.exchange_rate_toman = max(1, int(exchange_rate_toman or getattr(settings, "USDT_TOMAN_RATE", 70000)))
+            default_rate = getattr(settings, "STRIPE_EXCHANGE_RATE", None) or getattr(settings, "USDT_TOMAN_RATE", 70000)
+            self.exchange_rate_toman = max(1, int(exchange_rate_toman or default_rate))
         except Exception:
             self.exchange_rate_toman = 70000
         self.callback_url = callback_url or f"{settings.SERVER_HOST.rstrip('/')}/api/v1/payments/stripe/callback"
@@ -122,6 +123,8 @@ class StripeGateway(BasePaymentGateway):
         authority: str,
         amount_irr: int,
         metadata: Optional[Dict[str, Any]] = None,
+        expected_payment_id: Optional[str] = None,
+        expected_tracking_code: Optional[str] = None,
     ) -> PaymentVerifyResult:
         """Verify Stripe Checkout Session status server-to-server."""
         if not authority or not self.secret_key:
@@ -134,12 +137,69 @@ class StripeGateway(BasePaymentGateway):
         async with httpx.AsyncClient(timeout=20.0) as client:
             try:
                 resp = await client.get(url, headers={"Authorization": f"Bearer {self.secret_key}"})
-                data = resp.json() if resp.text else {}
+                raw = resp.json() if resp.text else {}
+                data = raw if isinstance(raw, dict) else {}
 
                 payment_status = str(data.get("payment_status", "")).lower()
                 session_status = str(data.get("status", "")).lower()
 
                 if resp.status_code == 200 and payment_status == "paid":
+                    returned_currency = str(data.get("currency") or "").strip().lower()
+                    if returned_currency != self.currency.lower():
+                        logger.warning(
+                            f"Stripe currency mismatch for session {authority}: expected={self.currency}, got={returned_currency}"
+                        )
+                        return PaymentVerifyResult(
+                            success=False,
+                            error_message="واحد ارزی تراکنش استرایپ با سفارش مطابقت ندارد.",
+                            raw_response=data,
+                        )
+
+                    amount_toman = max(1000, amount_irr // 10)
+                    expected_cents = max(50, int(round((amount_toman / float(self.exchange_rate_toman)) * 100)))
+                    try:
+                        amount_total = int(data.get("amount_total") or 0)
+                    except (TypeError, ValueError):
+                        amount_total = 0
+
+                    if amount_total < expected_cents:
+                        logger.warning(
+                            f"Stripe amount mismatch for session {authority}: expected>={expected_cents}, got={amount_total}"
+                        )
+                        return PaymentVerifyResult(
+                            success=False,
+                            error_message="مبلغ پرداخت‌شده در استرایپ کمتر از مبلغ سفارش است.",
+                            raw_response=data,
+                        )
+
+                    session_meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+                    exp_pid = expected_payment_id or (metadata.get("payment_id") if isinstance(metadata, dict) else None)
+                    exp_tc = expected_tracking_code or (metadata.get("tracking_code") if isinstance(metadata, dict) else None)
+
+                    if exp_pid is not None:
+                        returned_pid = str(session_meta.get("payment_id") or "").strip()
+                        if returned_pid != str(exp_pid).strip():
+                            logger.warning(
+                                f"Stripe metadata payment_id mismatch for session {authority}: expected={exp_pid}, got={returned_pid}"
+                            )
+                            return PaymentVerifyResult(
+                                success=False,
+                                error_message="شناسه پرداخت استرایپ با سفارش مطابقت ندارد.",
+                                raw_response=data,
+                            )
+
+                    if exp_tc is not None:
+                        returned_tc = str(session_meta.get("tracking_code") or data.get("client_reference_id") or "").strip()
+                        if returned_tc != str(exp_tc).strip():
+                            logger.warning(
+                                f"Stripe metadata tracking_code mismatch for session {authority}: expected={exp_tc}, got={returned_tc}"
+                            )
+                            return PaymentVerifyResult(
+                                success=False,
+                                error_message="کد پیگیری استرایپ با سفارش مطابقت ندارد.",
+                                raw_response=data,
+                            )
+
                     payment_intent = str(data.get("payment_intent") or authority)
                     return PaymentVerifyResult(
                         success=True,
@@ -148,7 +208,7 @@ class StripeGateway(BasePaymentGateway):
                         raw_response=data,
                     )
                 else:
-                    err_obj = data.get("error") or {}
+                    err_obj = data.get("error") if isinstance(data.get("error"), dict) else {}
                     err_msg = err_obj.get("message") or f"وضعیت پرداخت در استرایپ تکمیل نشده است ({payment_status or session_status})"
                     return PaymentVerifyResult(
                         success=False,

@@ -4,7 +4,7 @@ import logging
 import uuid
 import secrets
 from typing import Optional, Tuple
-from sqlalchemy import select, and_
+from sqlalchemy import select, update, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models.order import Order
 from app.database.models.product import Product
@@ -68,7 +68,9 @@ class OrderService:
         if not product or not product.is_active:
             raise VPNPrivateError("محصول انتخاب شده فعال یا معتبر نیست.")
 
-        price_irr = product.price_irr
+        from app.services.flash_sale_service import FlashSaleService
+        discounted_toman = FlashSaleService.calculate_discounted_price(product.price_toman)
+        price_irr = discounted_toman * 10
         coupon = None
         if coupon_code:
             now_utc = datetime.now(timezone.utc)
@@ -151,16 +153,60 @@ class OrderService:
         await self.session.flush()
         return order
 
+    async def _claim_coupon_atomically(self, order: Order) -> None:
+        """Re-validate and atomically increment coupon usage upon payment settlement."""
+        if not order.coupon_id:
+            return
+        coupon = await self.session.get(Coupon, order.coupon_id)
+        if not coupon or not coupon.is_active:
+            raise VPNPrivateError("کد تخفیف اعمال‌شده روی این سفارش دیگر معتبر یا فعال نیست.")
+        if coupon.valid_until:
+            cand_valid = coupon.valid_until
+            if cand_valid.tzinfo is None:
+                cand_valid = cand_valid.replace(tzinfo=timezone.utc)
+            if cand_valid < datetime.now(timezone.utc):
+                raise VPNPrivateError("مهلت استفاده از کد تخفیف به پایان رسیده است.")
+
+        used_order = (
+            await self.session.execute(
+                select(Order.id).where(
+                    Order.user_id == order.user_id,
+                    Order.coupon_id == order.coupon_id,
+                    Order.id != order.id,
+                    Order.status.in_([OrderStatus.PAID, OrderStatus.ACTIVE, "PAID", "ACTIVE", "COMPLETED"]),
+                )
+            )
+        ).scalar_one_or_none()
+        if used_order:
+            raise VPNPrivateError("شما قبلاً از این کد تخفیف در سفارش دیگری استفاده کرده‌اید.")
+
+        c_res = await self.session.execute(
+            update(Coupon)
+            .where(
+                Coupon.id == order.coupon_id,
+                Coupon.is_active.is_(True),
+                Coupon.current_uses < Coupon.max_uses,
+            )
+            .values(current_uses=Coupon.current_uses + 1)
+        )
+        if (c_res.rowcount or 0) != 1:
+            raise VPNPrivateError("سقف مجاز استفاده از این کد تخفیف تکمیل شده است.")
+
     async def initiate_payment(
         self,
         order_id: uuid.UUID,
         method: str,
         callback_url: Optional[str] = None,
+        user_id: Optional[uuid.UUID] = None,
     ) -> Tuple[Payment, PaymentInitResult]:
         """Generate payment record and dispatch to payment gateway."""
         order = await self.session.get(Order, order_id)
         if not order:
             raise VPNPrivateError("سفارش یافت نشد.")
+        if user_id is not None and order.user_id != user_id:
+            raise VPNPrivateError("دسترسی به این سفارش غیرمجاز است.")
+        if order.status not in (OrderStatus.CREATED, OrderStatus.PAYMENT_PENDING):
+            raise OrderStateError("این سفارش در وضعیت قابل پرداخت نیست.")
 
         payment_id = uuid.uuid4()
         payment = Payment(
@@ -363,6 +409,9 @@ class OrderService:
                 payment.reference_id = init_res.authority
 
         elif method == PaymentMethod.WALLET or order.total_price_irr <= 0:
+            # Atomically re-validate and claim coupon BEFORE deducting wallet / provisioning
+            await self._claim_coupon_atomically(order)
+
             # Immediate deduction from internal wallet (skip if 0 cost due to 100% coupon)
             if order.total_price_irr > 0:
                 await self.wallet_service.debit(
@@ -373,12 +422,6 @@ class OrderService:
             payment.status = PaymentStatus.PAID
             payment.paid_at = datetime.now(timezone.utc)
             payment.tracking_code = f"WAL-{payment.id.hex[:8].upper()}"
-
-            # Increment coupon usage upon successful completion
-            if order.coupon_id:
-                coupon = await self.session.get(Coupon, order.coupon_id)
-                if coupon:
-                    coupon.current_uses += 1
 
             await self.session.flush()
 
@@ -405,6 +448,7 @@ class OrderService:
         admin_id: Optional[int] = None,
         reference_id: Optional[str] = None,
         admin_notes: Optional[str] = None,
+        gateway_verified: bool = False,
     ) -> Optional[Subscription]:
         """Called upon manual Card-to-Card verification or Gateway verification callback."""
         # Row-level lock to prevent concurrent double-credit / double-provisioning
@@ -419,7 +463,7 @@ class OrderService:
             logger.warning(f"Payment {payment_id} already marked PAID. Checking subscription status.")
             notes = (payment.admin_notes or "").strip()
             if notes.startswith("RENEWAL:"):
-                parts = notes.split(":")
+                parts = notes.split("|", 1)[0].strip().split(":")
                 if len(parts) >= 3:
                     try:
                         sub_uuid = uuid.UUID(parts[1].strip())
@@ -439,22 +483,56 @@ class OrderService:
                 return subscription
             return None
 
+        allowed_claim_statuses = (
+            (PaymentStatus.PENDING, PaymentStatus.REJECTED)
+            if gateway_verified
+            else (PaymentStatus.PENDING,)
+        )
+        if payment.status not in allowed_claim_statuses:
+            raise VPNPrivateError(
+                f"امکان تایید این پرداخت وجود ندارد (وضعیت فعلی: {payment.status})."
+            )
+
+        existing_notes = (payment.admin_notes or "").strip()
+        paid_now = datetime.now(timezone.utc)
+
+        # Atomic conditional claim: prevents concurrent double-approval on SQLite & PostgreSQL
+        claim_res = await self.session.execute(
+            update(Payment)
+            .where(Payment.id == payment.id, Payment.status.in_(list(allowed_claim_statuses)))
+            .values(status=PaymentStatus.PAID, paid_at=paid_now, admin_id=admin_id)
+        )
+        if (claim_res.rowcount or 0) != 1:
+            raise VPNPrivateError("این پرداخت قبلاً پردازش شده یا دیگر در وضعیت انتظار نیست.")
+        await self.session.flush()
+        await self.session.refresh(payment)
+
         # Case 0: Subscription Renewal (e.g. Card-to-Card renewal with admin_notes="RENEWAL:<sub_id>:<product_id>")
-        notes = (payment.admin_notes or admin_notes or "").strip()
+        notes = existing_notes or (admin_notes or "").strip()
         if notes.startswith("RENEWAL:"):
-            parts = notes.split(":")
+            renewal_head = notes.split("|", 1)[0].strip()
+            parts = renewal_head.split(":")
             if len(parts) >= 3:
                 sub_id = uuid.UUID(parts[1].strip())
                 product_id = uuid.UUID(parts[2].strip())
                 renewed_sub = await self.subscription_service.renew_subscription(sub_id, product_id)
 
-                payment.status = PaymentStatus.PAID
-                payment.paid_at = datetime.now(timezone.utc)
-                payment.admin_id = admin_id
+                # Preserve RENEWAL:<sub_id>:<product_id> prefix in admin_notes
                 if admin_notes:
-                    payment.admin_notes = admin_notes
+                    if existing_notes.startswith("RENEWAL:") and not admin_notes.strip().startswith("RENEWAL:"):
+                        payment.admin_notes = f"{existing_notes} | {admin_notes.strip()}"
+                    else:
+                        payment.admin_notes = admin_notes
                 if reference_id:
                     payment.reference_id = reference_id
+
+                await self.accounting.record_order_direct_gateway(
+                    user_id=str(payment.user_id),
+                    order_id=f"REN-{sub_id.hex[:8]}",
+                    amount_irr=payment.amount_irr,
+                    payment_id=str(payment.id),
+                )
+
                 await self.session.flush()
                 try:
                     user_renew = await self.session.get(User, payment.user_id)
@@ -475,10 +553,8 @@ class OrderService:
 
         # Case 1: Direct Wallet Top-up (no Order attached)
         if not payment.order_id:
-            payment.status = PaymentStatus.PAID
-            payment.paid_at = datetime.now(timezone.utc)
-            payment.admin_id = admin_id
-            payment.admin_notes = admin_notes
+            if admin_notes:
+                payment.admin_notes = admin_notes
             if reference_id:
                 payment.reference_id = reference_id
 
@@ -511,14 +587,14 @@ class OrderService:
         if not order:
             raise VPNPrivateError("سفارش مرتبط با این پرداخت وجود ندارد.")
 
-        # Provision VPN Client first (ensuring panel success before finalizing payment)
+        # Re-validate and atomically claim coupon usage before provisioning
+        await self._claim_coupon_atomically(order)
+
+        # Provision VPN Client (if it raises, caller rolls back atomic payment claim)
         subscription = await self.subscription_service.provision_subscription_for_order(order.id)
 
-        # Mark payment PAID
-        payment.status = PaymentStatus.PAID
-        payment.paid_at = datetime.now(timezone.utc)
-        payment.admin_id = admin_id
-        payment.admin_notes = admin_notes
+        if admin_notes:
+            payment.admin_notes = admin_notes
         if reference_id:
             payment.reference_id = reference_id
 
@@ -529,12 +605,6 @@ class OrderService:
             amount_irr=payment.amount_irr,
             payment_id=str(payment.id),
         )
-
-        # Increment coupon usage upon order approval and provisioning
-        if order.coupon_id:
-            coupon = await self.session.get(Coupon, order.coupon_id)
-            if coupon:
-                coupon.current_uses += 1
 
         # Check and grant referral commission
         await self._process_referral_reward(order)

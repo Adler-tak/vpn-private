@@ -58,8 +58,9 @@ class CompensationService:
         updated_subs_count = 0
         notified_users_count = 0
         user_ids_to_notify: Set[Any] = set()
+        subs_by_panel: Dict[Any, list] = {}
 
-        # Group panel clients to update
+        # Update local expiry first and group subscriptions by panel_id
         for sub in active_subs:
             curr_exp = sub.expires_at or now
             if curr_exp.tzinfo is None:
@@ -68,24 +69,33 @@ class CompensationService:
             sub.expires_at = base_exp + timedelta(days=days)
             updated_subs_count += 1
             user_ids_to_notify.add(sub.user_id)
+            if sub.panel_id:
+                subs_by_panel.setdefault(sub.panel_id, []).append(sub)
 
-            # Sync with remote panel if available
+        # Sync grouped subscriptions using one client per panel
+        from app.integrations.xui.client import ThreeXUIClient
+        from app.integrations.xui.adapter import ThreeXUIPanelAdapter
+        from app.integrations.xui.schemas import ClientSpec
+
+        for panel_id, panel_subs in subs_by_panel.items():
+            panel = await session.get(Panel, panel_id)
+            if not panel or not panel.is_active:
+                continue
+
+            client = ThreeXUIClient(
+                base_url=panel.base_url,
+                username=panel.username,
+                password=panel.password,
+                api_token=panel.api_token,
+                login_secret=panel.login_secret,
+            )
+            adapter = ThreeXUIPanelAdapter(client)
             try:
-                panel = await session.get(Panel, sub.panel_id)
-                inbound = await session.get(Inbound, sub.inbound_id)
-                if panel and inbound and panel.is_active:
-                    from app.integrations.xui.client import ThreeXUIClient
-                    from app.integrations.xui.adapter import ThreeXUIPanelAdapter
-                    from app.integrations.xui.schemas import ClientSpec
-                    client = ThreeXUIClient(
-                        base_url=panel.base_url,
-                        username=panel.username,
-                        password=panel.password,
-                        api_token=panel.api_token,
-                        login_secret=panel.login_secret,
-                    )
-                    adapter = ThreeXUIPanelAdapter(client)
+                for sub in panel_subs:
                     try:
+                        inbound = await session.get(Inbound, sub.inbound_id)
+                        if not inbound:
+                            continue
                         remote_inb = getattr(inbound, "remote_inbound_id", getattr(inbound, "panel_inbound_id", 1))
                         expiry_ms = int(sub.expires_at.timestamp() * 1000) if sub.expires_at else 0
                         spec = ClientSpec(
@@ -99,10 +109,16 @@ class CompensationService:
                             subId=sub.subscription_token,
                         )
                         await adapter.update_client(remote_inb, sub.client_uuid, spec)
-                    finally:
-                        await client.close()
-            except Exception as p_err:
-                logger.warning(f"Compensation: Could not sync sub {sub.id} to panel: {p_err}")
+                    except Exception as p_err:
+                        logger.warning(f"Compensation: Could not sync sub {sub.id} to panel: {p_err}")
+            finally:
+                try:
+                    await client.close()
+                except Exception:
+                    pass
+
+        # Commit DB changes BEFORE dispatching external Telegram notifications
+        await session.commit()
 
         # 2. Notify users if requested
         if notify_users and user_ids_to_notify:
@@ -116,49 +132,48 @@ class CompensationService:
                     bot = None
 
             if bot:
-                webapp_url = get_effective_webapp_url()
-                inline_btns = []
-                if webapp_url.startswith("https://") or "localhost" in webapp_url:
+                try:
+                    webapp_url = get_effective_webapp_url()
+                    inline_btns = []
+                    if webapp_url.startswith("https://") or "localhost" in webapp_url:
+                        inline_btns.append([
+                            InlineKeyboardButton(text="📱 مشاهده وضعیت سرویس در مینی‌اپ", web_app=WebAppInfo(url=webapp_url))
+                        ])
                     inline_btns.append([
-                        InlineKeyboardButton(text="📱 مشاهده وضعیت سرویس در مینی‌اپ", web_app=WebAppInfo(url=webapp_url))
+                        InlineKeyboardButton(text="📦 سرویس‌های من در ربات", callback_data="my_services_menu")
                     ])
-                inline_btns.append([
-                    InlineKeyboardButton(text="📦 سرویس‌های من در ربات", callback_data="my_services_menu")
-                ])
-                kb = InlineKeyboardMarkup(inline_keyboard=inline_btns)
+                    kb = InlineKeyboardMarkup(inline_keyboard=inline_btns)
 
-                raw_note = custom_message.strip() if custom_message else "امیدواریم همواره ارتباطی پرسرعت، امن و پایدار را با ما تجربه فرمایید."
-                note = html.escape(raw_note)
+                    raw_note = custom_message.strip() if custom_message else "امیدواریم همواره ارتباطی پرسرعت، امن و پایدار را با ما تجربه فرمایید."
+                    note = html.escape(raw_note)
 
-                for u_id in user_ids_to_notify:
-                    try:
-                        u = await session.get(User, u_id)
-                        if u and u.telegram_id:
-                            safe_name = html.escape(u.first_name or "کاربر گرامی")
-                            msg = (
-                                f"🛡 <b>اطلاعیه هدیه جبران اختلال و قدردانی از همراهی شما 💚</b>\n\n"
-                                f"سلام {safe_name} عزیز،\n"
-                                f"به پاس شکیبایی، صبوری و وفاداری شما در روزهای اخیر، "
-                                f"<b>{days} روز اشتراک رایگان</b> به تمامی سرویس‌های فعال شما افزوده گردید.\n\n"
-                                f"<i>{note}</i>"
-                            )
-                            await bot.send_message(
-                                chat_id=u.telegram_id,
-                                text=msg,
-                                reply_markup=kb,
-                                parse_mode="HTML",
-                            )
-                            notified_users_count += 1
-                    except Exception as send_err:
-                        logger.warning(f"Compensation: Failed sending alert to user {u_id}: {send_err}")
-
-                if bot_instance is None:
-                    try:
-                        await bot.session.close()
-                    except Exception:
-                        pass
-
-        await session.commit()
+                    for u_id in user_ids_to_notify:
+                        try:
+                            u = await session.get(User, u_id)
+                            if u and u.telegram_id:
+                                safe_name = html.escape(u.first_name or "کاربر گرامی")
+                                msg = (
+                                    f"🛡 <b>اطلاعیه هدیه جبران اختلال و قدردانی از همراهی شما 💚</b>\n\n"
+                                    f"سلام {safe_name} عزیز،\n"
+                                    f"به پاس شکیبایی، صبوری و وفاداری شما در روزهای اخیر، "
+                                    f"<b>{days} روز اشتراک رایگان</b> به تمامی سرویس‌های فعال شما افزوده گردید.\n\n"
+                                    f"<i>{note}</i>"
+                                )
+                                await bot.send_message(
+                                    chat_id=u.telegram_id,
+                                    text=msg,
+                                    reply_markup=kb,
+                                    parse_mode="HTML",
+                                )
+                                notified_users_count += 1
+                        except Exception as send_err:
+                            logger.warning(f"Compensation: Failed sending alert to user {u_id}: {send_err}")
+                finally:
+                    if bot_instance is None:
+                        try:
+                            await bot.session.close()
+                        except Exception:
+                            pass
 
         logger.info(
             f"Compensation applied: +{days} days to {updated_subs_count} subscriptions. {notified_users_count} users notified."

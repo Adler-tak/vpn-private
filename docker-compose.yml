@@ -52,7 +52,6 @@ services:
       - ./app:/app/app
       - ./data:/app/data
       - /etc/x-ui:/etc/x-ui
-      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - default
       - npm_net

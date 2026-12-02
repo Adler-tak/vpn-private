@@ -5607,6 +5607,17 @@
         .replace(/'/g, '&#039;');
     }
 
+    const inFlightActions = new Set();
+    async function runGuardedAction(key, fn) {
+      if (inFlightActions.has(key)) return;
+      inFlightActions.add(key);
+      try {
+        return await fn();
+      } finally {
+        inFlightActions.delete(key);
+      }
+    }
+
     function getProtocolBadge(protocol) {
       const p = (protocol || '').toLowerCase().trim();
       switch (p) {
@@ -5810,8 +5821,8 @@
         loadServerHealth();
         if (typeof loadBalancerLocations === 'function') loadBalancerLocations();
         loadXuiBackups();
-        if (typeof loadPiaStatus === 'function') loadPiaStatus();
-        if (typeof loadWindscribeStatus === 'function') loadWindscribeStatus();
+        if (typeof checkPiaStatus === 'function') checkPiaStatus(false);
+        if (typeof checkWindscribeStatus === 'function') checkWindscribeStatus(false);
       }
       else if (currentTab === 'products') {
         loadProducts();
@@ -5896,8 +5907,8 @@
           typeof loadBotTexts === 'function' ? loadBotTexts() : Promise.resolve(),
           typeof loadSettings === 'function' ? loadSettings() : Promise.resolve(),
           typeof loadXuiBackups === 'function' ? loadXuiBackups() : Promise.resolve(),
-          typeof loadPiaStatus === 'function' ? loadPiaStatus() : Promise.resolve(),
-          typeof loadWindscribeStatus === 'function' ? loadWindscribeStatus() : Promise.resolve()
+          typeof checkPiaStatus === 'function' ? checkPiaStatus(false) : Promise.resolve(),
+          typeof checkWindscribeStatus === 'function' ? checkWindscribeStatus(false) : Promise.resolve()
         ]);
       } catch (errPreload) {
         console.warn('Background preload notice:', errPreload);
@@ -5922,14 +5933,15 @@
 
     // --- Auth API ---
     async function apiFetch(endpoint, options = {}) {
-      options.headers = options.headers || {};
-      options.headers['Content-Type'] = 'application/json';
-      const token = localStorage.getItem('admin_token');
-      if (token) options.headers['Authorization'] = `Bearer ${token}`;
+      const fetchOpts = { ...options, credentials: 'include' };
+      fetchOpts.headers = { ...(options.headers || {}) };
+      if (!fetchOpts.headers['Content-Type'] && !(fetchOpts.body instanceof FormData)) {
+        fetchOpts.headers['Content-Type'] = 'application/json';
+      }
 
-      const res = await fetch(`${API_BASE}${endpoint}`, options);
+      const res = await fetch(`${API_BASE}${endpoint}`, fetchOpts);
       if (res.status === 401) {
-        localStorage.removeItem('admin_token');
+        try { localStorage.removeItem('admin_token'); } catch (e) {}
         document.getElementById('login-view').classList.remove('hidden');
         document.getElementById('app-view').classList.add('hidden');
         throw new Error('Unauthorized');
@@ -5967,6 +5979,7 @@
       try {
         const res = await fetch(`${API_BASE}/login`, {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: u, password: p })
         });
@@ -6041,6 +6054,7 @@
       try {
         const res = await fetch(`${API_BASE}/verify-2fa`, {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ session_token: currentSessionToken, otp_code: otp })
         });
@@ -6059,7 +6073,7 @@
     }
 
     function onLoginSuccess(data) {
-      localStorage.setItem('admin_token', data.token);
+      try { localStorage.removeItem('admin_token'); } catch (e) {}
       document.getElementById('login-view').classList.add('hidden');
       document.getElementById('app-view').classList.remove('hidden');
       updateAdminDisplayNames(data.user.username);
@@ -6143,7 +6157,7 @@
             <td class="py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${o.status === 'ACTIVE' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-slate-800 text-slate-400'}">${escapeHtml(o.status)}</span></td>
             <td class="py-3 text-slate-400">${escapeHtml(o.date)}</td>
             <td class="py-3 text-center">
-              <button onclick="deleteOrder('${o.id}', ${o.amount_toman}, '${escapeHtml(o.customer)}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-600 text-rose-400 hover:text-white text-[11px] font-bold border border-rose-500/20 transition inline-flex items-center gap-1 shadow-sm" title="حذف این سفارش و کسر از آمار فروش">
+              <button type="button" data-id="${escapeHtml(o.id)}" data-amount="${Number(o.amount_toman || 0)}" data-customer="${escapeHtml(o.customer || '')}" onclick="deleteOrder(this.dataset.id, Number(this.dataset.amount), this.dataset.customer)" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-600 text-rose-400 hover:text-white text-[11px] font-bold border border-rose-500/20 transition inline-flex items-center gap-1 shadow-sm" title="حذف این سفارش و کسر از آمار فروش">
                 <i class="bi bi-trash"></i>
                 <span>حذف</span>
               </button>
@@ -6244,12 +6258,12 @@
               <div class="p-2 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
                 <div class="text-[10px] text-slate-400 flex justify-between items-center">
                   <span>🖼 فیش ارسالی کاربر</span>
-                  <button type="button" onclick="openReceiptLightbox(event, '/api/v1/admin/telegram-file/${encodeURIComponent(p.receipt_photo)}', '${escapeHtml(p.tracking_code || p.transaction_ref || '')}')" class="text-indigo-400 hover:text-indigo-300 text-[10px] font-semibold flex items-center gap-1 transition">
+                  <button type="button" data-url="/api/v1/admin/telegram-file/${encodeURIComponent(p.receipt_photo)}" data-ref="${escapeHtml(p.tracking_code || p.transaction_ref || '')}" onclick="openReceiptLightbox(event, this.dataset.url, this.dataset.ref)" class="text-indigo-400 hover:text-indigo-300 text-[10px] font-semibold flex items-center gap-1 transition">
                     <i class="bi bi-arrows-fullscreen text-[9px]"></i>
                     <span>بزرگنمایی &larr;</span>
                   </button>
                 </div>
-                <div onclick="openReceiptLightbox(event, '/api/v1/admin/telegram-file/${encodeURIComponent(p.receipt_photo)}', '${escapeHtml(p.tracking_code || p.transaction_ref || '')}')" class="cursor-pointer block overflow-hidden rounded-lg bg-slate-950 border border-slate-800 max-h-36 hover:border-indigo-500/50 transition group">
+                <div data-url="/api/v1/admin/telegram-file/${encodeURIComponent(p.receipt_photo)}" data-ref="${escapeHtml(p.tracking_code || p.transaction_ref || '')}" onclick="openReceiptLightbox(event, this.dataset.url, this.dataset.ref)" class="cursor-pointer block overflow-hidden rounded-lg bg-slate-950 border border-slate-800 max-h-36 hover:border-indigo-500/50 transition group">
                   <img src="/api/v1/admin/telegram-file/${encodeURIComponent(p.receipt_photo)}" alt="فیش واریزی" class="w-full h-32 object-cover group-hover:scale-105 transition duration-300" loading="lazy" onerror="this.onerror=null; this.parentElement.innerHTML='<div class=\\'w-full h-24 flex flex-col items-center justify-center text-slate-500 text-xs bg-slate-950/60 rounded-lg p-2\\'><i class=\\'bi bi-file-earmark-image text-2xl mb-1 text-slate-600\\'></i>تصویر فیش در تلگرام یافت نشد</div>';" />
                 </div>
               </div>
@@ -6258,25 +6272,25 @@
             <div class="flex items-center gap-2 pt-2 border-t border-slate-800">
               ${p.status === 'PENDING' ? (
                 canApprove ? `
-                  <button onclick="approvePayment('${p.id}')" class="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm">
+                  <button type="button" data-id="${escapeHtml(p.id)}" onclick="approvePayment(this.dataset.id)" class="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm">
                     <i class="bi bi-check-circle"></i>
                     <span>تایید و ساخت</span>
                   </button>
-                  <button onclick="rejectPayment('${p.id}')" class="px-3 py-1.5 rounded-xl bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white font-bold text-xs border border-rose-500/30 transition">
+                  <button type="button" data-id="${escapeHtml(p.id)}" onclick="rejectPayment(this.dataset.id)" class="px-3 py-1.5 rounded-xl bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white font-bold text-xs border border-rose-500/30 transition">
                     رد
                   </button>
                 ` : `
                   <div class="flex-1 py-1.5 px-2 rounded-xl bg-slate-900 text-amber-400 text-[10px] text-center border border-amber-500/20 font-medium">
                     ⏳ در انتظار ارسال فیش توسط کاربر
                   </div>
-                  <button onclick="rejectPayment('${p.id}')" class="px-3 py-1.5 rounded-xl bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white font-bold text-xs border border-rose-500/30 transition">
+                  <button type="button" data-id="${escapeHtml(p.id)}" onclick="rejectPayment(this.dataset.id)" class="px-3 py-1.5 rounded-xl bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white font-bold text-xs border border-rose-500/30 transition">
                     رد
                   </button>
                 `
               ) : `
-                <div class="flex-1 text-[10px] text-slate-500 font-mono">ID: ${p.id.slice(0, 8)}...</div>
+                <div class="flex-1 text-[10px] text-slate-500 font-mono">ID: ${escapeHtml(String(p.id || '').slice(0, 8))}...</div>
               `}
-              <button onclick="deletePayment('${p.id}', ${p.amount_toman}, '${escapeHtml(p.customer_name || 'کاربر')}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-600 text-rose-400 hover:text-white text-xs font-semibold border border-rose-500/20 transition flex items-center gap-1 shrink-0" title="حذف این پرداخت و کسر از کل فروش">
+              <button type="button" data-id="${escapeHtml(p.id)}" data-amount="${Number(p.amount_toman || 0)}" data-customer="${escapeHtml(p.customer_name || 'کاربر')}" onclick="deletePayment(this.dataset.id, Number(this.dataset.amount), this.dataset.customer)" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-600 text-rose-400 hover:text-white text-xs font-semibold border border-rose-500/20 transition flex items-center gap-1 shrink-0" title="حذف این پرداخت و کسر از کل فروش">
                 <i class="bi bi-trash"></i>
                 <span>حذف</span>
               </button>
@@ -6289,52 +6303,60 @@
     }
 
     async function approvePayment(paymentId) {
-      if (!confirm('آیا از تایید این پرداخت و ساخت خودکار اکانت در پنل 3x-ui اطمینان دارید؟')) return;
-      try {
-        const res = await apiFetch(`/payments/${paymentId}/approve`, { method: 'POST' });
-        showToast(res.message);
-        loadPayments('PENDING');
-      } catch (e) { showToast(e.message, 'error'); }
+      return runGuardedAction(`approvePayment:${paymentId}`, async () => {
+        if (!confirm('آیا از تایید این پرداخت و ساخت خودکار اکانت در پنل 3x-ui اطمینان دارید؟')) return;
+        try {
+          const res = await apiFetch(`/payments/${encodeURIComponent(paymentId)}/approve`, { method: 'POST' });
+          showToast(res.message);
+          loadPayments('PENDING');
+        } catch (e) { showToast(e.message, 'error'); }
+      });
     }
 
     async function rejectPayment(paymentId) {
-      if (!confirm('آیا از رد کردن این پرداخت اطمینان دارید؟')) return;
-      try {
-        const res = await apiFetch(`/payments/${paymentId}/reject`, { method: 'POST' });
-        showToast(res.message);
-        loadPayments('PENDING');
-      } catch (e) { showToast(e.message, 'error'); }
+      return runGuardedAction(`rejectPayment:${paymentId}`, async () => {
+        if (!confirm('آیا از رد کردن این پرداخت اطمینان دارید؟')) return;
+        try {
+          const res = await apiFetch(`/payments/${encodeURIComponent(paymentId)}/reject`, { method: 'POST' });
+          showToast(res.message);
+          loadPayments('PENDING');
+        } catch (e) { showToast(e.message, 'error'); }
+      });
     }
 
     async function deletePayment(paymentId, amountToman, customerName) {
-      const formattedAmount = typeof amountToman === 'number' ? formatNumber(amountToman) : amountToman;
-      const confirmMsg = `آیا از حذف این پرداخت اطمینان دارید؟\n\n• مشتری: ${customerName}\n• مبلغ: ${formattedAmount} تومان\n\n⚠️ با حذف این رکورد، مبلغ آن از «کل فروش»، «فروش امروز» و آمار مالی کسر خواهد شد و سفارش/اکانت تست متصل به آن نیز پاک می‌شود.`;
-      if (!confirm(confirmMsg)) return;
+      return runGuardedAction(`deletePayment:${paymentId}`, async () => {
+        const formattedAmount = typeof amountToman === 'number' ? formatNumber(amountToman) : amountToman;
+        const confirmMsg = `آیا از حذف این پرداخت اطمینان دارید؟\n\n• مشتری: ${customerName}\n• مبلغ: ${formattedAmount} تومان\n\n⚠️ با حذف این رکورد، مبلغ آن از «کل فروش»، «فروش امروز» و آمار مالی کسر خواهد شد و سفارش/اکانت تست متصل به آن نیز پاک می‌شود.`;
+        if (!confirm(confirmMsg)) return;
 
-      try {
-        const res = await apiFetch(`/payments/${paymentId}`, { method: 'DELETE' });
-        showToast(res.message || 'پرداخت با موفقیت حذف و از آمار فروش کسر شد.');
-        await loadPayments();
-        await loadDashboardMetrics();
-        if (typeof loadFinancialAnalytics === 'function') await loadFinancialAnalytics();
-      } catch (e) {
-        showToast(e.message || 'خطا در حذف پرداخت', 'error');
-      }
+        try {
+          const res = await apiFetch(`/payments/${encodeURIComponent(paymentId)}`, { method: 'DELETE' });
+          showToast(res.message || 'پرداخت با موفقیت حذف و از آمار فروش کسر شد.');
+          await loadPayments();
+          await loadDashboard();
+          if (typeof loadFinancialAnalytics === 'function') await loadFinancialAnalytics();
+        } catch (e) {
+          showToast(e.message || 'خطا در حذف پرداخت', 'error');
+        }
+      });
     }
 
     async function deleteOrder(orderId, amountToman, customer) {
-      const formattedAmount = typeof amountToman === 'number' ? formatNumber(amountToman) : amountToman;
-      const confirmMsg = `آیا از حذف این سفارش اطمینان دارید؟\n\n• مشتری: ${customer}\n• مبلغ: ${formattedAmount} تومان\n\n⚠️ با حذف این رکورد، سفارش و پرداخت متصل به آن حذف شده و مبلغ از کل فروش کسر خواهد شد.`;
-      if (!confirm(confirmMsg)) return;
+      return runGuardedAction(`deleteOrder:${orderId}`, async () => {
+        const formattedAmount = typeof amountToman === 'number' ? formatNumber(amountToman) : amountToman;
+        const confirmMsg = `آیا از حذف این سفارش اطمینان دارید؟\n\n• مشتری: ${customer}\n• مبلغ: ${formattedAmount} تومان\n\n⚠️ با حذف این رکورد، سفارش و پرداخت متصل به آن حذف شده و مبلغ از کل فروش کسر خواهد شد.`;
+        if (!confirm(confirmMsg)) return;
 
-      try {
-        const res = await apiFetch(`/orders/${orderId}`, { method: 'DELETE' });
-        showToast(res.message || 'سفارش با موفقیت حذف شد.');
-        await loadDashboardMetrics();
-        if (typeof loadFinancialAnalytics === 'function') await loadFinancialAnalytics();
-      } catch (e) {
-        showToast(e.message || 'خطا در حذف سفارش', 'error');
-      }
+        try {
+          const res = await apiFetch(`/orders/${encodeURIComponent(orderId)}`, { method: 'DELETE' });
+          showToast(res.message || 'سفارش با موفقیت حذف شد.');
+          await loadDashboard();
+          if (typeof loadFinancialAnalytics === 'function') await loadFinancialAnalytics();
+        } catch (e) {
+          showToast(e.message || 'خطا در حذف سفارش', 'error');
+        }
+      });
     }
 
     async function exportPaymentsCSV() {
@@ -6423,7 +6445,7 @@
           <td class="p-3.5 font-bold text-white">${escapeHtml(u.first_name || 'کاربر')} ${u.username ? `<span class="text-[#69b1ff] text-[10px]">(@${escapeHtml(u.username)})</span>` : ''}</td>
           <td class="p-3.5 font-mono text-slate-300">
             <div class="inline-flex items-center gap-1.5">
-              <button type="button" onclick="copyRawText('${escapeHtml(u.telegram_id)}', 'شناسه تلگرام')" class="text-slate-400 hover:text-[#69b1ff] transition" title="کپی شناسه تلگرام"><i class="bi bi-copy text-[11px]"></i></button>
+              <button type="button" data-copy="${escapeHtml(u.telegram_id)}" onclick="copyRawText(this.dataset.copy, 'شناسه تلگرام')" class="text-slate-400 hover:text-[#69b1ff] transition" title="کپی شناسه تلگرام"><i class="bi bi-copy text-[11px]"></i></button>
               <span>${escapeHtml(u.telegram_id)}</span>
             </div>
           </td>
@@ -6433,18 +6455,18 @@
           <td class="p-3.5 text-slate-400">${escapeHtml(u.created_at)}</td>
           <td class="p-3.5 text-center">
             <div class="flex items-center justify-center gap-1.5 flex-wrap">
-              <button onclick="promptAdjustBalance('${u.id}')" class="px-2.5 py-1 rounded-[5px] bg-[#1677ff]/20 text-[#69b1ff] hover:bg-[#1677ff] hover:text-white font-semibold text-[11px] border border-[#1677ff]/35 transition">
+              <button type="button" data-id="${escapeHtml(u.id)}" onclick="promptAdjustBalance(this.dataset.id)" class="px-2.5 py-1 rounded-[5px] bg-[#1677ff]/20 text-[#69b1ff] hover:bg-[#1677ff] hover:text-white font-semibold text-[11px] border border-[#1677ff]/35 transition">
                 <i class="bi bi-wallet2 ml-1"></i>شارژ / کسر
               </button>
-              <button onclick="promptSendDirectMessage('${u.id}')" class="px-2.5 py-1 rounded-[5px] bg-sky-600/20 text-sky-400 hover:bg-sky-600 hover:text-white font-semibold text-[11px] border border-sky-500/30 transition mr-1" title="ارسال پیام خصوصی به کاربر در تلگرام">
+              <button type="button" data-id="${escapeHtml(u.id)}" onclick="promptSendDirectMessage(this.dataset.id)" class="px-2.5 py-1 rounded-[5px] bg-sky-600/20 text-sky-400 hover:bg-sky-600 hover:text-white font-semibold text-[11px] border border-sky-500/30 transition mr-1" title="ارسال پیام خصوصی به کاربر در تلگرام">
                 <i class="bi bi-chat-dots ml-1"></i>ارسال پیام
               </button>
               ${u.is_banned ? `
-                <button onclick="toggleBanUser('${u.id}', true)" class="px-2.5 py-1 rounded-[5px] bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white font-semibold text-[11px] border border-emerald-500/30 transition mr-1" title="رفع مسدودیت کاربر">
+                <button type="button" data-id="${escapeHtml(u.id)}" onclick="toggleBanUser(this.dataset.id, true)" class="px-2.5 py-1 rounded-[5px] bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white font-semibold text-[11px] border border-emerald-500/30 transition mr-1" title="رفع مسدودیت کاربر">
                   <i class="bi bi-unlock ml-1"></i>رفع بن
                 </button>
               ` : `
-                <button onclick="toggleBanUser('${u.id}', false)" class="px-2.5 py-1 rounded-[5px] bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white font-semibold text-[11px] border border-rose-500/30 transition mr-1" title="مسدودسازی کاربر">
+                <button type="button" data-id="${escapeHtml(u.id)}" onclick="toggleBanUser(this.dataset.id, false)" class="px-2.5 py-1 rounded-[5px] bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white font-semibold text-[11px] border border-rose-500/30 transition mr-1" title="مسدودسازی کاربر">
                   <i class="bi bi-slash-circle ml-1"></i>مسدود
                 </button>
               `}
@@ -6584,7 +6606,7 @@
       } else if (name.includes('تست') || name.includes('رایگان') || name.includes('🎁')) {
         colorClasses = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
       }
-      return `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${colorClasses}">${name}</span>`;
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${colorClasses}">${escapeHtml(name)}</span>`;
     }
 
     function renderSubLocations(s) {
@@ -6603,7 +6625,7 @@
           const visibleLocs = s.locations.slice(0, 4);
           const extraCount = s.locations.length - visibleLocs.length;
           const pills = visibleLocs.map(loc => 
-            `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900/90 text-[10px] text-slate-200 border border-slate-700/70 font-medium">${loc.flag || '🌐'} ${escapeHtml(loc.name || loc.code)}</span>`
+            `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900/90 text-[10px] text-slate-200 border border-slate-700/70 font-medium">${escapeHtml(loc.flag || '🌐')} ${escapeHtml(loc.name || loc.code)}</span>`
           ).join('');
           const extraPill = extraCount > 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-lg bg-indigo-500/20 text-[10px] text-indigo-300 border border-indigo-500/30 font-mono">+${extraCount}</span>` : '';
           return `
@@ -6618,14 +6640,14 @@
           const codeBadge = firstLoc.code ? `<span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">${escapeHtml(firstLoc.code)}</span>` : '';
           return `
             <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/80 border border-slate-800">
-              <span class="text-sm leading-none">${flag}</span>
+              <span class="text-sm leading-none">${escapeHtml(flag)}</span>
               <span class="text-slate-200 font-bold text-xs">${escapeHtml(name)}</span>
               ${codeBadge}
             </div>
           `;
         }
       }
-      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/80 border border-slate-800 text-slate-200 text-xs font-bold">${s.flag || '🌐'} ${escapeHtml(s.location || 'پیش‌فرض')}</span>`;
+      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/80 border border-slate-800 text-slate-200 text-xs font-bold">${escapeHtml(s.flag || '🌐')} ${escapeHtml(s.location || 'پیش‌فرض')}</span>`;
     }
 
     let cachedSubscriptions = [];
@@ -6777,14 +6799,14 @@
           <tr class="transition group">
             <td class="p-3.5">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <button type="button" onclick="copyRawText('${escapeHtml(s.email)}', 'ایمیل کانفیگ')" class="text-slate-400 hover:text-[#69b1ff] transition" title="کپی سریع شناسه کانفیگ"><i class="bi bi-copy text-[11px]"></i></button>
+                <button type="button" data-copy="${escapeHtml(s.email)}" onclick="copyRawText(this.dataset.copy, 'ایمیل کانفیگ')" class="text-slate-400 hover:text-[#69b1ff] transition" title="کپی سریع شناسه کانفیگ"><i class="bi bi-copy text-[11px]"></i></button>
                 <span class="font-mono text-xs text-[#69b1ff] font-bold tracking-tight">${escapeHtml(s.email)}</span>
                 ${(s.is_online || s.online) ? '<span class="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-1.5 py-0.5 rounded-full border border-emerald-500/20 animate-pulse"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> آنلاین</span>' : ''}
               </div>
               ${s.plan_name ? `<div class="mt-1.5">${getPlanBadge(s)}</div>` : ''}
             </td>
             <td class="p-3.5">
-              <div onclick="openAssignSubUserModal('${s.id}', '${escapeHtml(s.email)}', '${escapeHtml(s.customer_telegram_id || '')}', '${escapeHtml(s.customer_name || '')}')" class="flex items-center gap-2.5 cursor-pointer group/user p-1 -m-1 rounded-xl hover:bg-slate-800/60 transition" title="👤 کلیک جهت اتصال یا تغییر آیدی تلگرام مشتری">
+              <div data-id="${escapeHtml(s.id)}" data-email="${escapeHtml(s.email)}" data-tg="${escapeHtml(s.customer_telegram_id || '')}" data-name="${escapeHtml(s.customer_name || '')}" onclick="openAssignSubUserModal(this.dataset.id, this.dataset.email, this.dataset.tg, this.dataset.name)" class="flex items-center gap-2.5 cursor-pointer group/user p-1 -m-1 rounded-xl hover:bg-slate-800/60 transition" title="👤 کلیک جهت اتصال یا تغییر آیدی تلگرام مشتری">
                 <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500/25 to-purple-500/25 border border-indigo-500/30 text-indigo-300 flex items-center justify-center font-black text-xs shrink-0">
                   ${escapeHtml(initial)}
                 </div>
@@ -6825,13 +6847,13 @@
             </td>
             <td class="p-3.5 text-center">
               <div class="inline-flex items-center justify-center gap-1.5 bg-slate-900/70 p-1 rounded-xl border border-slate-800/80">
-                <button onclick="viewSubDetails('${s.id}')" title="مشاهده لینک اشتراک و QR" class="w-7 h-7 rounded-lg bg-indigo-500/15 text-indigo-300 hover:bg-indigo-600 hover:text-white border border-indigo-500/25 flex items-center justify-center transition"><i class="bi bi-qr-code"></i></button>
-                <button onclick="openAssignSubUserModal('${s.id}', '${escapeHtml(s.email)}', '${escapeHtml(s.customer_telegram_id || '')}', '${escapeHtml(s.customer_name || '')}')" title="اتصال یا تغییر آیدی تلگرام مشتری" class="w-7 h-7 rounded-lg bg-sky-500/15 text-sky-300 hover:bg-sky-600 hover:text-white border border-sky-500/25 flex items-center justify-center transition"><i class="bi bi-person-plus"></i></button>
-                <button onclick="promptExtendSub('${s.id}', '${s.email}', ${s.total_gb || 0}, '${s.expires_at || ''}')" title="تمدید و افزودن حجم/زمان" class="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-300 hover:bg-emerald-600 hover:text-white border border-emerald-500/25 flex items-center justify-center transition"><i class="bi bi-clock-history"></i></button>
-                <button onclick="resetSubTraffic('${s.id}')" title="صفر کردن مصرف ترافیک" class="w-7 h-7 rounded-lg bg-cyan-500/15 text-cyan-300 hover:bg-cyan-600 hover:text-white border border-cyan-500/25 flex items-center justify-center transition"><i class="bi bi-arrow-counterclockwise"></i></button>
-                <button onclick="syncSubscription('${s.id}')" title="همگام‌سازی لحظه‌ای با پنل" class="w-7 h-7 rounded-lg bg-purple-500/15 text-purple-300 hover:bg-purple-600 hover:text-white border border-purple-500/25 flex items-center justify-center transition"><i class="bi bi-arrow-repeat"></i></button>
-                <button onclick="toggleSubStatus('${s.id}')" title="${isActive ? 'غیرفعال کردن موقت' : 'فعال کردن مجدد'}" class="w-7 h-7 rounded-lg ${isActive ? 'bg-amber-500/15 text-amber-300 border-amber-500/25 hover:bg-amber-600' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25 hover:bg-emerald-600'} border hover:text-white flex items-center justify-center transition"><i class="bi bi-power"></i></button>
-                <button onclick="deleteSub('${s.id}')" title="حذف کامل از پنل و ربات" class="w-7 h-7 rounded-lg bg-rose-500/15 text-rose-300 hover:bg-rose-600 hover:text-white border border-rose-500/25 flex items-center justify-center transition"><i class="bi bi-trash"></i></button>
+                <button type="button" data-id="${escapeHtml(s.id)}" onclick="viewSubDetails(this.dataset.id)" title="مشاهده لینک اشتراک و QR" class="w-7 h-7 rounded-lg bg-indigo-500/15 text-indigo-300 hover:bg-indigo-600 hover:text-white border border-indigo-500/25 flex items-center justify-center transition"><i class="bi bi-qr-code"></i></button>
+                <button type="button" data-id="${escapeHtml(s.id)}" data-email="${escapeHtml(s.email)}" data-tg="${escapeHtml(s.customer_telegram_id || '')}" data-name="${escapeHtml(s.customer_name || '')}" onclick="openAssignSubUserModal(this.dataset.id, this.dataset.email, this.dataset.tg, this.dataset.name)" title="اتصال یا تغییر آیدی تلگرام مشتری" class="w-7 h-7 rounded-lg bg-sky-500/15 text-sky-300 hover:bg-sky-600 hover:text-white border border-sky-500/25 flex items-center justify-center transition"><i class="bi bi-person-plus"></i></button>
+                <button type="button" data-id="${escapeHtml(s.id)}" data-email="${escapeHtml(s.email)}" data-gb="${Number(s.total_gb || 0)}" data-exp="${escapeHtml(s.expires_at || '')}" onclick="promptExtendSub(this.dataset.id, this.dataset.email, Number(this.dataset.gb), this.dataset.exp)" title="تمدید و افزودن حجم/زمان" class="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-300 hover:bg-emerald-600 hover:text-white border border-emerald-500/25 flex items-center justify-center transition"><i class="bi bi-clock-history"></i></button>
+                <button type="button" data-id="${escapeHtml(s.id)}" onclick="resetSubTraffic(this.dataset.id)" title="صفر کردن مصرف ترافیک" class="w-7 h-7 rounded-lg bg-cyan-500/15 text-cyan-300 hover:bg-cyan-600 hover:text-white border border-cyan-500/25 flex items-center justify-center transition"><i class="bi bi-arrow-counterclockwise"></i></button>
+                <button type="button" data-id="${escapeHtml(s.id)}" onclick="syncSubscription(this.dataset.id)" title="همگام‌سازی لحظه‌ای با پنل" class="w-7 h-7 rounded-lg bg-purple-500/15 text-purple-300 hover:bg-purple-600 hover:text-white border border-purple-500/25 flex items-center justify-center transition"><i class="bi bi-arrow-repeat"></i></button>
+                <button type="button" data-id="${escapeHtml(s.id)}" onclick="toggleSubStatus(this.dataset.id)" title="${isActive ? 'غیرفعال کردن موقت' : 'فعال کردن مجدد'}" class="w-7 h-7 rounded-lg ${isActive ? 'bg-amber-500/15 text-amber-300 border-amber-500/25 hover:bg-amber-600' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25 hover:bg-emerald-600'} border hover:text-white flex items-center justify-center transition"><i class="bi bi-power"></i></button>
+                <button type="button" data-id="${escapeHtml(s.id)}" onclick="deleteSub(this.dataset.id)" title="حذف کامل از پنل و ربات" class="w-7 h-7 rounded-lg bg-rose-500/15 text-rose-300 hover:bg-rose-600 hover:text-white border border-rose-500/25 flex items-center justify-center transition"><i class="bi bi-trash"></i></button>
               </div>
             </td>
           </tr>
@@ -7044,7 +7066,7 @@
             ? 'bg-rose-500/15 border border-rose-500/30 text-rose-300' 
             : 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
         }`;
-        alertEl.innerHTML = `<i class="bi ${isError ? 'bi-exclamation-triangle-fill text-rose-400 text-sm' : 'bi-check-circle-fill text-emerald-400 text-sm'}"></i><span>${msg}</span>`;
+        alertEl.innerHTML = `<i class="bi ${isError ? 'bi-exclamation-triangle-fill text-rose-400 text-sm' : 'bi-check-circle-fill text-emerald-400 text-sm'}"></i><span>${escapeHtml(msg)}</span>`;
         alertEl.classList.remove('hidden');
       };
 
@@ -7286,12 +7308,14 @@
     }
 
     async function deleteSub(subId) {
-      if (!confirm('آیا از حذف کامل این اشتراک از سرور و پنل 3x-ui اطمینان دارید؟')) return;
-      try {
-        const res = await apiFetch(`/subscriptions/${subId}`, { method: 'DELETE' });
-        showToast(res.message);
-        loadSubscriptions();
-      } catch (e) { showToast(e.message, 'error'); }
+      return runGuardedAction(`deleteSub:${subId}`, async () => {
+        if (!confirm('آیا از حذف کامل این اشتراک از سرور و پنل 3x-ui اطمینان دارید؟')) return;
+        try {
+          const res = await apiFetch(`/subscriptions/${encodeURIComponent(subId)}`, { method: 'DELETE' });
+          showToast(res.message);
+          loadSubscriptions();
+        } catch (e) { showToast(e.message, 'error'); }
+      });
     }
 
     // --- 5. Support Tickets Tab ---
@@ -7323,7 +7347,7 @@
         }
 
         grid.innerHTML = res.items.map(t => `
-          <div class="p-5 rounded-2xl glass-card space-y-3 cursor-pointer hover:border-indigo-500/40 transition" onclick="openTicketChat('${t.id}')">
+          <div class="p-5 rounded-2xl glass-card space-y-3 cursor-pointer hover:border-indigo-500/40 transition" data-id="${escapeHtml(t.id)}" onclick="openTicketChat(this.dataset.id)">
             <div class="flex items-center justify-between">
               <span class="text-xs font-bold text-white flex items-center gap-2">
                 <span class="font-mono text-indigo-400">#${escapeHtml(t.short_id)}</span>
@@ -7359,7 +7383,7 @@
             ${m.attachment_file_id ? `
               <div class="mt-2 pt-2 border-t border-slate-800 flex items-center justify-between">
                 <span class="text-[10px] text-slate-400">📎 فایل یا تصویر ضمیمه</span>
-                <a href="/api/v1/admin/telegram-file/${encodeURIComponent(m.attachment_file_id)}" target="_blank" class="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 font-bold text-[10px] border border-indigo-500/30 transition">
+                <a href="/api/v1/admin/telegram-file/${encodeURIComponent(m.attachment_file_id)}" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 font-bold text-[10px] border border-indigo-500/30 transition">
                   مشاهده ضمیمه &larr;
                 </a>
               </div>
@@ -7372,20 +7396,26 @@
     }
 
     async function submitTicketReply() {
-      const text = document.getElementById('modal-ticket-reply-text').value.trim();
-      const closeAfter = document.getElementById('modal-ticket-close-chk').checked;
-      if (!text) return alert('لطفاً متن پاسخ را بنویسید.');
+      return runGuardedAction(`submitTicketReply:${activeTicketId}`, async () => {
+        const text = document.getElementById('modal-ticket-reply-text').value.trim();
+        const closeAfter = document.getElementById('modal-ticket-close-chk').checked;
+        if (!text) return alert('لطفاً متن پاسخ را بنویسید.');
 
-      try {
-        const res = await apiFetch(`/tickets/${activeTicketId}/reply`, {
-          method: 'POST',
-          body: JSON.stringify({ message: text, close_after_reply: closeAfter })
-        });
-        showToast(res.message);
-        document.getElementById('modal-ticket-reply-text').value = '';
-        closeModal('modal-ticket-chat');
-        loadTickets();
-      } catch (e) { showToast(e.message, 'error'); }
+        try {
+          const res = await apiFetch(`/tickets/${encodeURIComponent(activeTicketId)}/reply`, {
+            method: 'POST',
+            body: JSON.stringify({ message: text, close_after_reply: closeAfter })
+          });
+          if (res && res.success === false) {
+            showToast(res.message || res.detail || 'خطا در ارسال پاسخ تیکت', 'error');
+            return;
+          }
+          showToast(res.message || 'پاسخ با موفقیت ارسال شد.', 'success');
+          document.getElementById('modal-ticket-reply-text').value = '';
+          closeModal('modal-ticket-chat');
+          loadTickets();
+        } catch (e) { showToast(e.message, 'error'); }
+      });
     }
 
     // --- Multi-Panel 3X-UI Cluster Functions ---
@@ -7448,7 +7478,7 @@
 
               <div class="p-2 rounded-xl bg-slate-950/60 border border-slate-800/80 font-mono text-[10px] text-slate-400 truncate flex items-center justify-between" dir="ltr">
                 <span class="truncate" title="${safeUrl}">${safeUrl}</span>
-                <button onclick="navigator.clipboard.writeText('${safeUrl}'); showToast('آدرس پنل کپی شد');" class="text-slate-500 hover:text-white mr-1 text-xs" title="کپی آدرس"><i class="bi bi-clipboard"></i></button>
+                <button type="button" data-url="${safeUrl}" onclick="copyRawText(this.dataset.url, 'آدرس پنل')" class="text-slate-500 hover:text-white mr-1 text-xs" title="کپی آدرس"><i class="bi bi-clipboard"></i></button>
               </div>
 
               <div class="grid grid-cols-3 gap-2 text-center text-xs py-1 border-y border-slate-800/80">
@@ -7468,21 +7498,21 @@
 
               <!-- Action buttons -->
               <div class="flex items-center gap-1.5 pt-1 flex-wrap">
-                <button onclick="testPanel('${p.id}')" id="btn-ping-${p.id}" class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition flex items-center justify-center gap-1" title="تست پینگ و اتصال">
+                <button type="button" data-id="${escapeHtml(p.id)}" onclick="testPanel(this.dataset.id)" id="btn-ping-${escapeHtml(p.id)}" class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition flex items-center justify-center gap-1" title="تست پینگ و اتصال">
                   <i class="bi bi-activity text-indigo-400"></i>
                   <span>پینگ</span>
                 </button>
-                <button onclick="syncPanel('${p.id}')" id="btn-sync-${p.id}" class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition flex items-center justify-center gap-1" title="همگام‌سازی اینباندهای 3X-UI">
+                <button type="button" data-id="${escapeHtml(p.id)}" onclick="syncPanel(this.dataset.id)" id="btn-sync-${escapeHtml(p.id)}" class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition flex items-center justify-center gap-1" title="همگام‌سازی اینباندهای 3X-UI">
                   <i class="bi bi-arrow-repeat text-emerald-400"></i>
                   <span>سینک</span>
                 </button>
-                <button onclick="togglePanel('${p.id}')" class="px-2.5 py-1.5 rounded-lg ${isAct ? 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20' : 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'} text-[11px] font-semibold transition" title="${isAct ? 'غیرفعال‌سازی در توزیع مشتریان' : 'فعال‌سازی پنل'}">
+                <button type="button" data-id="${escapeHtml(p.id)}" onclick="togglePanel(this.dataset.id)" class="px-2.5 py-1.5 rounded-lg ${isAct ? 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20' : 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'} text-[11px] font-semibold transition" title="${isAct ? 'غیرفعال‌سازی در توزیع مشتریان' : 'فعال‌سازی پنل'}">
                   ${isAct ? 'خاموش' : 'روشن'}
                 </button>
-                <button onclick="openEditPanelModal('${p.id}')" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition" title="ویرایش اطلاعات پنل">
+                <button type="button" data-id="${escapeHtml(p.id)}" onclick="openEditPanelModal(this.dataset.id)" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition" title="ویرایش اطلاعات پنل">
                   <i class="bi bi-pencil text-xs"></i>
                 </button>
-                <button onclick="deletePanel('${p.id}', '${safeName}')" class="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition" title="حذف پنل">
+                <button type="button" data-id="${escapeHtml(p.id)}" data-name="${safeName}" onclick="deletePanel(this.dataset.id, this.dataset.name)" class="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition" title="حذف پنل">
                   <i class="bi bi-trash text-xs"></i>
                 </button>
               </div>
@@ -7492,7 +7522,7 @@
 
       } catch (e) {
         console.error('Error loading panels:', e);
-        grid.innerHTML = `<div class="col-span-full p-4 text-center text-rose-400 text-xs">خطا در دریافت پنل‌ها: ${e.message}</div>`;
+        grid.innerHTML = `<div class="col-span-full p-4 text-center text-rose-400 text-xs">خطا در دریافت پنل‌ها: ${escapeHtml(e.message)}</div>`;
       }
     }
 
@@ -7788,7 +7818,7 @@
                 ${getProtocolBadge(ib.protocol)}
               </div>
             </div>
-            <button onclick="toggleInbound('${ib.id}')" class="px-2.5 py-1 rounded-xl text-[10px] font-bold transition flex-shrink-0 flex items-center gap-1.5 shadow-sm ${ib.is_active ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25' : 'bg-slate-800 text-slate-400 border border-slate-700 hover:text-white'}">
+            <button type="button" data-id="${escapeHtml(ib.id)}" onclick="toggleInbound(this.dataset.id)" class="px-2.5 py-1 rounded-xl text-[10px] font-bold transition flex-shrink-0 flex items-center gap-1.5 shadow-sm ${ib.is_active ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25' : 'bg-slate-800 text-slate-400 border border-slate-700 hover:text-white'}">
               <span class="w-1.5 h-1.5 rounded-full ${ib.is_active ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}"></span>
               <span>${ib.is_active ? 'روشن' : 'خاموش'}</span>
             </button>
@@ -7802,7 +7832,7 @@
                 </div>
               ` : `<span class="text-slate-600 italic">هیچ سروری متصل نیست</span>`}
             </div>
-            <button type="button" onclick="openInboundClientsModal('${ib.id}', '${escapeHtml(ib.remark || ib.tag || 'اینباند')}', '${ib.remote_id}', '${escapeHtml(ib.protocol || '')}')" class="w-full py-1.5 px-2 rounded-xl bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-300 border border-indigo-500/30 text-[10px] font-bold transition flex items-center justify-center gap-1.5 shadow-sm">
+            <button type="button" data-id="${escapeHtml(ib.id)}" data-remark="${escapeHtml(ib.remark || ib.tag || 'اینباند')}" data-remote-id="${escapeHtml(ib.remote_id)}" data-protocol="${escapeHtml(ib.protocol || '')}" onclick="openInboundClientsModal(this.dataset.id, this.dataset.remark, this.dataset.remoteId, this.dataset.protocol)" class="w-full py-1.5 px-2 rounded-xl bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-300 border border-indigo-500/30 text-[10px] font-bold transition flex items-center justify-center gap-1.5 shadow-sm">
               <i class="bi bi-people-fill text-indigo-400"></i>
               <span>مشاهده کلاینت‌های متصل</span>
             </button>
@@ -7880,7 +7910,7 @@
                     <i class="bi bi-exclamation-triangle-fill text-amber-400"></i> نیاز به خاموش‌سازی
                   </span>
                 ` : ''}
-                <button onclick="toggleServer('${s.id}')" class="px-2.5 py-1 rounded-xl text-[10px] font-bold transition flex items-center gap-1.5 shadow-sm ${s.is_active ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25' : 'bg-slate-800 text-slate-400 border border-slate-700 hover:text-white'}">
+                <button type="button" data-id="${escapeHtml(s.id)}" onclick="toggleServer(this.dataset.id)" class="px-2.5 py-1 rounded-xl text-[10px] font-bold transition flex items-center gap-1.5 shadow-sm ${s.is_active ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25' : 'bg-slate-800 text-slate-400 border border-slate-700 hover:text-white'}">
                   <span class="w-1.5 h-1.5 rounded-full ${s.is_active ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}"></span>
                   <span>${s.is_active ? 'روشن (فعال)' : 'خاموش'}</span>
                 </button>
@@ -7913,7 +7943,7 @@
                 </span>
               ` : `<span class="text-slate-600 text-[10px]">بدون اینباند مستقیم</span>`}
             </div>
-            <button type="button" onclick="openServerClientsModal('${s.id}', '${escapeHtml(s.location_name || s.name)}', '${s.flag || '🌐'}', '${escapeHtml(s.location_code || s.host)}')" class="w-full py-1.5 px-3 rounded-xl bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold transition flex items-center justify-center gap-1.5 shadow-sm">
+            <button type="button" data-id="${escapeHtml(s.id)}" data-name="${escapeHtml(s.location_name || s.name)}" data-flag="${escapeHtml(s.flag || '🌐')}" data-code="${escapeHtml(s.location_code || s.host)}" onclick="openServerClientsModal(this.dataset.id, this.dataset.name, this.dataset.flag, this.dataset.code)" class="w-full py-1.5 px-3 rounded-xl bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold transition flex items-center justify-center gap-1.5 shadow-sm">
               <i class="bi bi-people-fill text-indigo-400"></i>
               <span>مشاهده کلاینت‌های فعال (${s.clients})</span>
             </button>
@@ -8037,10 +8067,10 @@
                 <i class="bi bi-pencil-square text-indigo-400"></i>
                 ویرایش
               </button>
-              <button onclick="toggleProductActive('${p.id}', ${!p.is_active})" class="px-3 py-2 rounded-xl ${p.is_active ? 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20' : 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'} text-xs font-semibold transition" title="${p.is_active ? 'غیرفعال کردن' : 'فعال کردن'}">
+              <button type="button" data-id="${escapeHtml(p.id)}" onclick="toggleProductActive(this.dataset.id, ${!p.is_active})" class="px-3 py-2 rounded-xl ${p.is_active ? 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20' : 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'} text-xs font-semibold transition" title="${p.is_active ? 'غیرفعال کردن' : 'فعال کردن'}">
                 <i class="bi ${p.is_active ? 'bi-pause-circle' : 'bi-play-circle'}"></i>
               </button>
-              <button onclick="deleteProduct('${p.id}', '${p.name.replace(/'/g, "\\'")}')" class="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold transition" title="حذف تعرفه">
+              <button type="button" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" onclick="deleteProduct(this.dataset.id, this.dataset.name)" class="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold transition" title="حذف تعرفه">
                 <i class="bi bi-trash"></i>
               </button>
             </div>
@@ -8224,7 +8254,7 @@
                   <span>${loc.flag || '🌐'}</span>
                   <span>${escapeHtml(loc.name)}</span>
                   ${inbTag}
-                  <button type="button" onclick="removeLocationChip('${escapeHtml(code)}')" class="text-slate-400 hover:text-rose-400 mr-1"><i class="bi bi-x"></i></button>
+                  <button type="button" data-code="${escapeHtml(code)}" onclick="removeLocationChip(this.dataset.code)" class="text-slate-400 hover:text-rose-400 mr-1"><i class="bi bi-x"></i></button>
                 </span>
               `;
             }).join('');
@@ -8369,14 +8399,16 @@
     }
 
     async function deleteProduct(prodId, prodName) {
-      if (!confirm(`آیا از حذف تعرفه «${prodName}» اطمینان دارید؟`)) return;
-      try {
-        const res = await apiFetch(`/products/${prodId}`, { method: 'DELETE' });
-        showToast(res.message || 'عملیات با موفقیت انجام شد.', 'success');
-        loadProducts();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
+      return runGuardedAction(`deleteProduct:${prodId}`, async () => {
+        if (!confirm(`آیا از حذف تعرفه «${prodName}» اطمینان دارید؟`)) return;
+        try {
+          const res = await apiFetch(`/products/${encodeURIComponent(prodId)}`, { method: 'DELETE' });
+          showToast(res.message || 'عملیات با موفقیت انجام شد.', 'success');
+          loadProducts();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
     }
 
     // --- 8. Settings Tab ---
@@ -8390,7 +8422,7 @@
 
         const inbSelect = document.getElementById('cfg-trial-inbound-id');
         inbSelect.innerHTML = '<option value="auto">⚡️ خودکار (اولین اینباند فعال)</option>' + 
-          data.inbounds.map(ib => `<option value="${ib.id}" ${ib.id === data.trial_inbound_id ? 'selected' : ''}>${ib.label}</option>`).join('');
+          data.inbounds.map(ib => `<option value="${escapeHtml(ib.id)}" ${ib.id === data.trial_inbound_id ? 'selected' : ''}>${escapeHtml(ib.label)}</option>`).join('');
 
         document.getElementById('cfg-card-number').value = data.card_number || '';
         document.getElementById('cfg-card-holder').value = data.card_holder || '';
@@ -8467,7 +8499,7 @@
           </tr>
         `).join('');
       } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="4" class="p-4 text-center text-rose-400">خطا در بارگذاری: ${e.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="4" class="p-4 text-center text-rose-400">خطا در بارگذاری: ${escapeHtml(e.message)}</td></tr>`;
       }
     }
 
@@ -8573,8 +8605,8 @@
           const flag = flags[tag] || '🌐';
           balancersHtml += `
             <div class="flex items-center justify-between p-2 rounded-lg bg-slate-800/80 border border-slate-700/50">
-              <span class="font-medium text-slate-300">${flag} ${tag}</span>
-              <span class="font-bold text-cyan-400 font-mono">${count} نود</span>
+              <span class="font-medium text-slate-300">${escapeHtml(flag)} ${escapeHtml(tag)}</span>
+              <span class="font-bold text-cyan-400 font-mono">${Number(count) || 0} نود</span>
             </div>
           `;
         }
@@ -8618,7 +8650,7 @@
           statusDiv.innerHTML = `
             <div class="flex items-center gap-3 text-cyan-400 py-2">
               <div class="w-4 h-4 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin"></div>
-              <span>${data.progress || 'در حال تست و ثبت نودها روی سرورهای PIA (۱۵ لوکیشن)...'}</span>
+              <span>${escapeHtml(data.progress || 'در حال تست و ثبت نودها روی سرورهای PIA (۱۵ لوکیشن)...')}</span>
             </div>
           `;
           if (poll) {
@@ -9232,38 +9264,36 @@
       } catch (e) { showToast(e.message, 'error'); }
     }
 
-    // Auto Init on page load
+    // Auto Init on page load (uses HttpOnly admin_token cookie via /me probe)
     window.onload = async () => {
-      const token = localStorage.getItem('admin_token');
-      if (token) {
-        try {
-          const me = await apiFetch('/me');
-          document.getElementById('login-view').classList.add('hidden');
-          document.getElementById('app-view').classList.remove('hidden');
-          updateAdminDisplayNames(me.username || me.first_name || 'Admin');
+      try { localStorage.removeItem('admin_token'); } catch (e) {}
+      try {
+        const me = await apiFetch('/me');
+        document.getElementById('login-view').classList.add('hidden');
+        document.getElementById('app-view').classList.remove('hidden');
+        updateAdminDisplayNames(me.username || me.first_name || 'Admin');
 
-          // Restore active tab from URL hash or localStorage
-          let initialTab = 'dashboard';
-          const validTabs = ['dashboard', 'payments', 'users', 'subscriptions', 'tickets', 'servers', 'products', 'settings', 'payment-gateways', 'vouchers', 'telegram-bot', 'referrals', 'resellers', 'lucky-wheel', 'flash-sale', 'audit-logs'];
-          const hashTab = window.location.hash.replace('#', '').trim();
-          if (hashTab && validTabs.includes(hashTab)) {
-            initialTab = hashTab;
-          } else {
-            const savedTab = localStorage.getItem('admin_active_tab');
-            if (savedTab && validTabs.includes(savedTab)) {
-              initialTab = savedTab;
-            }
+        // Restore active tab from URL hash or localStorage
+        let initialTab = 'dashboard';
+        const validTabs = ['dashboard', 'payments', 'users', 'subscriptions', 'tickets', 'servers', 'products', 'settings', 'payment-gateways', 'vouchers', 'telegram-bot', 'referrals', 'resellers', 'lucky-wheel', 'flash-sale', 'audit-logs'];
+        const hashTab = window.location.hash.replace('#', '').trim();
+        if (hashTab && validTabs.includes(hashTab)) {
+          initialTab = hashTab;
+        } else {
+          const savedTab = localStorage.getItem('admin_active_tab');
+          if (savedTab && validTabs.includes(savedTab)) {
+            initialTab = savedTab;
           }
-          setTab(initialTab);
-          startSystemStatsMonitor();
+        }
+        setTab(initialTab);
+        startSystemStatsMonitor();
 
-          // Automatically load all tabs in the background
-          setTimeout(() => {
-            if (typeof loadAllTabsData === 'function') loadAllTabsData();
-          }, 250);
-          return;
-        } catch (e) {}
-      }
+        // Automatically load all tabs in the background
+        setTimeout(() => {
+          if (typeof loadAllTabsData === 'function') loadAllTabsData();
+        }, 250);
+        return;
+      } catch (e) {}
       document.getElementById('login-view').classList.remove('hidden');
       document.getElementById('app-view').classList.add('hidden');
     };
@@ -9639,7 +9669,7 @@
         let provOptions = '';
         if (covType === 'BOTH') {
           provOptions = `
-            <select onchange="updateBalancerProvider('${tag}', this.value)" class="text-[11px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 focus:outline-none focus:border-indigo-500">
+            <select data-tag="${escapeHtml(tag)}" onchange="updateBalancerProvider(this.dataset.tag, this.value)" class="text-[11px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 focus:outline-none focus:border-indigo-500">
               <option value="both" ${activeProv === 'both' ? 'selected' : ''}>ارائه‌دهنده: هر دو (ترکیبی)</option>
               <option value="windscribe" ${activeProv === 'windscribe' ? 'selected' : ''}>فقط Windscribe</option>
               <option value="pia" ${activeProv === 'pia' ? 'selected' : ''}>فقط PIA</option>
@@ -9651,16 +9681,16 @@
           <div class="p-3.5 rounded-2xl border ${cardBorder} transition flex flex-col justify-between gap-3 shadow-sm hover:border-slate-700">
             <div class="flex items-start justify-between gap-2">
               <div class="flex items-center gap-2.5">
-                <span class="text-2xl">${flag}</span>
+                <span class="text-2xl">${escapeHtml(flag)}</span>
                 <div>
                   <div class="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>${nameFa}</span>
-                    <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-800 text-indigo-300 border border-slate-700">${tag}</span>
+                    <span>${escapeHtml(nameFa)}</span>
+                    <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-800 text-indigo-300 border border-slate-700">${escapeHtml(tag)}</span>
                   </div>
-                  <div class="text-[11px] text-slate-400 mt-0.5">${nameEn}</div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(nameEn)}</div>
                 </div>
               </div>
-              <button type="button" onclick="toggleBalancerLocationActive('${tag}', ${!isActive})" class="px-2.5 py-1 rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 shadow-sm ${
+              <button type="button" data-tag="${escapeHtml(tag)}" onclick="toggleBalancerLocationActive(this.dataset.tag, ${!isActive})" class="px-2.5 py-1 rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 shadow-sm ${
                 isActive 
                   ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25' 
                   : 'bg-slate-800/80 text-slate-400 border border-slate-700 hover:text-white hover:bg-slate-700'
@@ -9673,7 +9703,7 @@
             <div class="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div class="flex items-center gap-1.5">
                 ${statusBadge}
-                <span class="text-[11px] font-semibold text-slate-300">${covBadge}</span>
+                <span class="text-[11px] font-semibold text-slate-300">${escapeHtml(covBadge)}</span>
               </div>
               <div>${provOptions}</div>
             </div>
@@ -9868,15 +9898,15 @@
           <tr class="hover:bg-slate-900/60 transition">
             <td class="p-3">
               <div class="font-bold text-white text-xs">${escapeHtml(c.client_email || '—')}</div>
-              <div class="text-[10px] text-slate-500 font-mono mt-0.5 truncate max-w-[200px]" title="${escapeHtml(c.client_uuid || '')}">${c.client_uuid ? c.client_uuid.slice(0, 13) + '...' : '—'}</div>
+              <div class="text-[10px] text-slate-500 font-mono mt-0.5 truncate max-w-[200px]" title="${escapeHtml(c.client_uuid || '')}">${c.client_uuid ? escapeHtml(c.client_uuid.slice(0, 13)) + '...' : '—'}</div>
             </td>
             <td class="p-3 font-sans text-xs">
               <div class="text-slate-300 font-medium">${c.username ? `@${escapeHtml(c.username)}` : 'کاربر بات'}</div>
-              <div class="text-[10px] text-slate-500 font-mono mt-0.5">${c.telegram_id ? `ID: ${c.telegram_id}` : '—'}</div>
+              <div class="text-[10px] text-slate-500 font-mono mt-0.5">${c.telegram_id ? `ID: ${Number(c.telegram_id) || escapeHtml(c.telegram_id)}` : '—'}</div>
             </td>
             <td class="p-3 text-center">
               <div class="text-[11px] font-bold ${pct >= 85 ? 'text-rose-400' : 'text-slate-200'}">
-                ${c.traffic_used_formatted || '0 MB'} / ${c.traffic_limit_formatted || '♾️'}
+                ${escapeHtml(c.traffic_used_formatted || '0 MB')} / ${escapeHtml(c.traffic_limit_formatted || '♾️')}
               </div>
               ${limitBytes > 0 ? `
                 <div class="w-24 h-1.5 bg-slate-800 rounded-full overflow-hidden mx-auto mt-1">
@@ -9885,7 +9915,7 @@
               ` : ''}
             </td>
             <td class="p-3 text-center font-sans text-slate-400 text-xs">
-              ${expStr}
+              ${escapeHtml(expStr)}
             </td>
             <td class="p-3 text-center">
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -9896,7 +9926,7 @@
             </td>
             <td class="p-3 text-center">
               ${c.subscription_token ? `
-                <button type="button" onclick="copyClientText('${escapeHtml(c.subscription_token)}', 'توکن اشتراک')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 text-[10px] font-mono transition flex items-center gap-1 mx-auto" title="کپی توکن اشتراک">
+                <button type="button" data-token="${escapeHtml(c.subscription_token)}" onclick="copyClientText(this.dataset.token, 'توکن اشتراک')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 text-[10px] font-mono transition flex items-center gap-1 mx-auto" title="کپی توکن اشتراک">
                   <i class="bi bi-link-45deg"></i>
                   <span>کپی توکن</span>
                 </button>
@@ -10040,11 +10070,11 @@
           return `
             <div class="p-3 rounded-xl bg-slate-900/60 border ${cardBorder} flex items-center justify-between">
               <div class="flex items-center gap-2">
-                <span class="text-base">${flag}</span>
-                <span class="text-xs font-bold text-white">${name}</span>
+                <span class="text-base">${escapeHtml(flag)}</span>
+                <span class="text-xs font-bold text-white">${escapeHtml(name)}</span>
               </div>
               <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold border ${badgeColor}">
-                ${ping > 0 ? ping + 'ms' : 'قطع'}
+                ${ping > 0 ? escapeHtml(ping) + 'ms' : 'قطع'}
               </span>
             </div>
           `;
@@ -10080,18 +10110,18 @@
             <td class="p-3.5">
               <div class="flex items-center gap-2">
                 <span class="font-mono font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">${escapeHtml(c.code)}</span>
-                <button onclick="copyToClipboard('${escapeHtml(c.code)}', 'کد تخفیف کپی شد')" class="text-slate-400 hover:text-white" title="کپی کد"><i class="bi bi-clipboard"></i></button>
+                <button type="button" data-code="${escapeHtml(c.code)}" onclick="copyRawText(this.dataset.code, 'کد تخفیف')" class="text-slate-400 hover:text-white" title="کپی کد"><i class="bi bi-clipboard"></i></button>
               </div>
             </td>
             <td class="p-3.5 font-semibold text-white">
-              ${c.discount_percent ? `${c.discount_percent}%` : ''}
+              ${c.discount_percent ? `${escapeHtml(c.discount_percent)}%` : ''}
               ${c.discount_amount_toman ? ` (${formatNumber(c.discount_amount_toman)} تومان)` : ''}
             </td>
             <td class="p-3.5 text-slate-300 font-mono">
               ${(c.current_uses ?? c.used_count ?? 0)} / ${c.max_uses || '♾️'}
             </td>
             <td class="p-3.5 text-slate-400">
-              ${c.expires_at || (c.valid_until ? (typeof formatDate === 'function' ? formatDate(c.valid_until) : c.valid_until.slice(0, 10)) : (c.valid_days ? `${c.valid_days} روز` : 'نامحدود'))}
+              ${escapeHtml(c.expires_at || (c.valid_until ? (typeof formatDate === 'function' ? formatDate(c.valid_until) : c.valid_until.slice(0, 10)) : (c.valid_days ? `${c.valid_days} روز` : 'نامحدود')))}
             </td>
             <td class="p-3.5">
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${c.is_active !== false ? 'bg-emerald-500/10 text-emerald-400' : 'bg-slate-800 text-slate-500'}">
@@ -10099,7 +10129,7 @@
               </span>
             </td>
             <td class="p-3.5 text-center">
-              <button onclick="deleteCoupon('${c.id}')" title="حذف کد تخفیف" class="p-1.5 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white transition">
+              <button type="button" data-id="${escapeHtml(c.id)}" onclick="deleteCoupon(this.dataset.id)" title="حذف کد تخفیف" class="p-1.5 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white transition">
                 <i class="bi bi-trash"></i>
               </button>
             </td>
@@ -10154,15 +10184,17 @@
     }
 
     async function deleteCoupon(couponId) {
-      if (!confirm('آیا از حذف این کد تخفیف اطمینان دارید؟')) return;
-      try {
-        showToast('در حال حذف کد تخفیف...');
-        const res = await apiFetch(`/coupons/${couponId}`, { method: 'DELETE' });
-        showToast(res.message || 'کد تخفیف حذف گردید.', 'success');
-        loadCoupons();
-      } catch (e) {
-        showToast(e.message || 'خطا در حذف کد تخفیف', 'error');
-      }
+      return runGuardedAction(`deleteCoupon:${couponId}`, async () => {
+        if (!confirm('آیا از حذف این کد تخفیف اطمینان دارید؟')) return;
+        try {
+          showToast('در حال حذف کد تخفیف...');
+          const res = await apiFetch(`/coupons/${encodeURIComponent(couponId)}`, { method: 'DELETE' });
+          showToast(res.message || 'کد تخفیف حذف گردید.', 'success');
+          loadCoupons();
+        } catch (e) {
+          showToast(e.message || 'خطا در حذف کد تخفیف', 'error');
+        }
+      });
     }
 
     // --- 6. Payment Gateway & Methods Management Center ---
@@ -10514,9 +10546,6 @@
         const pwInput = document.getElementById('cfg-admin-password');
         if (pwInput) pwInput.value = '';
 
-        if (res.token) {
-          localStorage.setItem('admin_token', res.token);
-        }
         if (res.new_username) {
           updateAdminDisplayNames(res.new_username);
           const uInput = document.getElementById('login-username');
@@ -10524,6 +10553,19 @@
         }
 
         update2FAToggleBadge();
+        if (res.password_changed) {
+          try { localStorage.removeItem('admin_token'); } catch (e) {}
+          if (typeof systemStatsInterval !== 'undefined' && systemStatsInterval) {
+            clearInterval(systemStatsInterval);
+          }
+          showToast(res.message || 'رمز عبور تغییر یافت. لطفاً با رمز جدید وارد شوید.', 'success');
+          setTimeout(() => {
+            document.getElementById('login-view').classList.remove('hidden');
+            document.getElementById('app-view').classList.add('hidden');
+            resetLoginForm();
+          }, 1200);
+          return;
+        }
         showToast(res.message || 'تنظیمات امنیتی و ورود به پنل با موفقیت در .env ذخیره شدند.', 'success');
       } catch (err) {
         console.error('Failed to save security settings:', err);
@@ -10554,16 +10596,16 @@
               <td class="p-3.5">
                 <div class="flex items-center gap-2">
                   <i class="bi bi-file-earmark-zip text-emerald-400 text-sm"></i>
-                  <span class="font-mono text-xs text-white font-bold" dir="ltr">${b.name}</span>
+                  <span class="font-mono text-xs text-white font-bold" dir="ltr">${escapeHtml(b.name)}</span>
                 </div>
               </td>
-              <td class="p-3.5 text-slate-300 font-mono text-xs">${sizeText}</td>
-              <td class="p-3.5 text-slate-400 text-xs font-mono" dir="ltr">${b.created_at || '-'}</td>
+              <td class="p-3.5 text-slate-300 font-mono text-xs">${escapeHtml(sizeText)}</td>
+              <td class="p-3.5 text-slate-400 text-xs font-mono" dir="ltr">${escapeHtml(b.created_at || '-')}</td>
               <td class="p-3.5 text-center flex items-center justify-center gap-2">
-                <button onclick="downloadXuiBackup('${b.name}')" title="دانلود فایل پشتیبان" class="p-1.5 rounded-lg bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600 hover:text-white transition">
+                <button type="button" data-name="${escapeHtml(b.name)}" onclick="downloadXuiBackup(this.dataset.name)" title="دانلود فایل پشتیبان" class="p-1.5 rounded-lg bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600 hover:text-white transition">
                   <i class="bi bi-download"></i>
                 </button>
-                <button onclick="restoreXuiBackup('${b.name}')" title="بازگردانی این نسخه" class="p-1.5 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white transition flex items-center gap-1 text-[11px] font-semibold px-2">
+                <button type="button" data-name="${escapeHtml(b.name)}" onclick="restoreXuiBackup(this.dataset.name)" title="بازگردانی این نسخه" class="p-1.5 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white transition flex items-center gap-1 text-[11px] font-semibold px-2">
                   <i class="bi bi-arrow-counterclockwise"></i>
                   <span>بازگردانی</span>
                 </button>
@@ -10578,9 +10620,8 @@
     }
 
     function downloadXuiBackup(filename) {
-      const token = localStorage.getItem('admin_token');
-      const url = `${API_BASE}/xui/backups/${encodeURIComponent(filename)}/download${token ? '?token=' + encodeURIComponent(token) : ''}`;
-      window.open(url, '_blank');
+      const url = `${API_BASE}/xui/backups/${encodeURIComponent(filename)}/download`;
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
 
     async function restoreXuiBackup(filename) {
@@ -10620,33 +10661,9 @@ ${filename}
       }
     }
 
-    async function resetSubTraffic(subId) {
-      if (!confirm('آیا از صفر کردن ترافیک مصرفی این اشتراک اطمینان دارید؟')) return;
-      try {
-        const res = await apiFetch(`/subscriptions/${subId}/reset-traffic`, { method: 'POST' });
-        showToast(res.message || 'مصرف ترافیک این اشتراک با موفقیت صفر شد.', 'success');
-        await loadSubscriptions();
-      } catch (e) {
-        showToast(e.message || 'خطا در صفر کردن مصرف ترافیک', 'error');
-      }
-    }
-
-    async function syncSubscription(subId) {
-      try {
-        const res = await apiFetch(`/subscriptions/${subId}/sync`, { method: 'POST' });
-        showToast(res.message || 'اشتراک با ۳x-ui همگام گردید.', 'success');
-        await loadSubscriptions();
-      } catch (e) {
-        showToast(e.message || 'خطا در همگام‌سازی با پنل', 'error');
-      }
-    }
-
-  
-
     // ========================================================
     // --- SECTIONS 14-17 (TOTP, BANK CARDS, BOTS, VOUCHERS) ---
     // ========================================================
-// ========================================================
     // --- 14. GOOGLE AUTHENTICATOR (TOTP) SETUP ---
     // ========================================================
     async function openGoogleAuthModal() {
@@ -10657,8 +10674,6 @@ ${filename}
         const qrSrc = res.qr_data_uri || res.qr_code_base64 || res.qr_base64;
         if (qrSrc && qrImg) {
           qrImg.src = qrSrc.startsWith('data:') ? qrSrc : `data:image/png;base64,${qrSrc}`;
-        } else if (res.otpauth_url && qrImg) {
-          qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(res.otpauth_url)}`;
         }
         if (res.secret) {
           document.getElementById('totp-secret-key').value = res.secret;
@@ -10702,16 +10717,16 @@ ${filename}
           
           return `
             <tr class="hover:bg-slate-900/60 transition">
-              <td class="p-2.5 font-mono text-white font-bold" dir="ltr">${c.card_number}</td>
-              <td class="p-2.5 text-slate-200">${c.card_holder}</td>
-              <td class="p-2.5 text-slate-300">${c.bank_name}</td>
-              <td class="p-2.5 font-mono text-slate-400 text-[11px]" dir="ltr">${c.iban || '-'}</td>
+              <td class="p-2.5 font-mono text-white font-bold" dir="ltr">${escapeHtml(c.card_number)}</td>
+              <td class="p-2.5 text-slate-200">${escapeHtml(c.card_holder)}</td>
+              <td class="p-2.5 text-slate-300">${escapeHtml(c.bank_name)}</td>
+              <td class="p-2.5 font-mono text-slate-400 text-[11px]" dir="ltr">${escapeHtml(c.iban || '-')}</td>
               <td class="p-2.5 text-center">${statusBadge}</td>
               <td class="p-2.5 text-center flex items-center justify-center gap-1.5">
-                <button onclick="toggleBankCard('${c.id}')" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">
+                <button type="button" data-id="${escapeHtml(c.id)}" onclick="toggleBankCard(this.dataset.id)" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">
                   ${toggleActionText}
                 </button>
-                <button onclick="deleteBankCard('${c.id}')" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف کارت">
+                <button type="button" data-id="${escapeHtml(c.id)}" onclick="deleteBankCard(this.dataset.id)" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف کارت">
                   <i class="bi bi-trash"></i>
                 </button>
               </td>
@@ -10773,14 +10788,16 @@ ${filename}
     }
 
     async function deleteBankCard(id) {
-      if (!confirm('آیا از حذف این کارت بانکی اطمینان دارید؟')) return;
-      try {
-        await apiFetch(`/payments/bank-cards/${id}`, { method: 'DELETE' });
-        showToast('کارت بانکی حذف شد.', 'success');
-        loadBankCards();
-      } catch (err) {
-        showToast(err.message || 'خطا در حذف کارت', 'error');
-      }
+      return runGuardedAction(`deleteBankCard:${id}`, async () => {
+        if (!confirm('آیا از حذف این کارت بانکی اطمینان دارید؟')) return;
+        try {
+          await apiFetch(`/payments/bank-cards/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast('کارت بانکی حذف شد.', 'success');
+          loadBankCards();
+        } catch (err) {
+          showToast(err.message || 'خطا در حذف کارت', 'error');
+        }
+      });
     }
 
     // ========================================================
@@ -10864,12 +10881,12 @@ ${filename}
               return `
                 <tr class="hover:bg-slate-900/60 transition">
                   <td class="p-2.5 font-bold text-white">${escapeHtml(g.title)}</td>
-                  <td class="p-2.5 font-mono text-blue-300 font-bold" dir="ltr">${termId}</td>
-                  <td class="p-2.5 font-mono text-slate-400" dir="ltr">${merchId}</td>
+                  <td class="p-2.5 font-mono text-blue-300 font-bold" dir="ltr">${escapeHtml(termId)}</td>
+                  <td class="p-2.5 font-mono text-slate-400" dir="ltr">${escapeHtml(merchId)}</td>
                   <td class="p-2.5 text-center">${statusBadge}</td>
                   <td class="p-2.5 text-center flex items-center justify-center gap-1.5">
-                    <button onclick="togglePaymentGateway('${g.id}')" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
-                    <button onclick="deletePaymentGateway('${g.id}')" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="togglePaymentGateway(this.dataset.id)" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="deletePaymentGateway(this.dataset.id)" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
                   </td>
                 </tr>
               `;
@@ -10894,12 +10911,12 @@ ${filename}
               return `
                 <tr class="hover:bg-slate-900/60 transition">
                   <td class="p-2.5 font-bold text-white">${escapeHtml(g.title)}</td>
-                  <td class="p-2.5 font-mono text-purple-300" dir="ltr">${apiKey}</td>
+                  <td class="p-2.5 font-mono text-purple-300" dir="ltr">${escapeHtml(apiKey)}</td>
                   <td class="p-2.5 text-center">${isSandbox}</td>
                   <td class="p-2.5 text-center">${statusBadge}</td>
                   <td class="p-2.5 text-center flex items-center justify-center gap-1.5">
-                    <button onclick="togglePaymentGateway('${g.id}')" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
-                    <button onclick="deletePaymentGateway('${g.id}')" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="togglePaymentGateway(this.dataset.id)" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="deletePaymentGateway(this.dataset.id)" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
                   </td>
                 </tr>
               `;
@@ -10924,12 +10941,12 @@ ${filename}
               return `
                 <tr class="hover:bg-slate-900/60 transition">
                   <td class="p-2.5 font-bold text-white">${escapeHtml(g.title)}</td>
-                  <td class="p-2.5 font-mono text-amber-300 font-bold" dir="ltr">${merch}</td>
+                  <td class="p-2.5 font-mono text-amber-300 font-bold" dir="ltr">${escapeHtml(merch)}</td>
                   <td class="p-2.5 text-center">${isSandbox}</td>
                   <td class="p-2.5 text-center">${statusBadge}</td>
                   <td class="p-2.5 text-center flex items-center justify-center gap-1.5">
-                    <button onclick="togglePaymentGateway('${g.id}')" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
-                    <button onclick="deletePaymentGateway('${g.id}')" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="togglePaymentGateway(this.dataset.id)" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="deletePaymentGateway(this.dataset.id)" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
                   </td>
                 </tr>
               `;
@@ -10954,12 +10971,12 @@ ${filename}
               return `
                 <tr class="hover:bg-slate-900/60 transition">
                   <td class="p-2.5 font-bold text-white">${escapeHtml(g.title)}</td>
-                  <td class="p-2.5"><span class="px-1.5 py-0.5 rounded font-mono font-bold text-[10px] bg-cyan-500/15 text-cyan-300 border border-cyan-500/20">${net}</span></td>
-                  <td class="p-2.5 font-mono text-slate-300 text-[11px]" dir="ltr">${addr}</td>
+                  <td class="p-2.5"><span class="px-1.5 py-0.5 rounded font-mono font-bold text-[10px] bg-cyan-500/15 text-cyan-300 border border-cyan-500/20">${escapeHtml(net)}</span></td>
+                  <td class="p-2.5 font-mono text-slate-300 text-[11px]" dir="ltr">${escapeHtml(addr)}</td>
                   <td class="p-2.5 text-center">${statusBadge}</td>
                   <td class="p-2.5 text-center flex items-center justify-center gap-1.5">
-                    <button onclick="togglePaymentGateway('${g.id}')" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
-                    <button onclick="deletePaymentGateway('${g.id}')" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="togglePaymentGateway(this.dataset.id)" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="deletePaymentGateway(this.dataset.id)" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
                   </td>
                 </tr>
               `;
@@ -10985,13 +11002,13 @@ ${filename}
               return `
                 <tr class="hover:bg-slate-900/60 transition">
                   <td class="p-2.5 font-bold text-white">${escapeHtml(g.title)}</td>
-                  <td class="p-2.5"><span class="px-1.5 py-0.5 rounded font-mono font-bold text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/20">${currency}</span></td>
-                  <td class="p-2.5 font-mono text-slate-400 text-[11px]" dir="ltr">${pubKey}</td>
-                  <td class="p-2.5 text-xs text-amber-300 font-mono">${rate}</td>
+                  <td class="p-2.5"><span class="px-1.5 py-0.5 rounded font-mono font-bold text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/20">${escapeHtml(currency)}</span></td>
+                  <td class="p-2.5 font-mono text-slate-400 text-[11px]" dir="ltr">${escapeHtml(pubKey)}</td>
+                  <td class="p-2.5 text-xs text-amber-300 font-mono">${escapeHtml(rate)}</td>
                   <td class="p-2.5 text-center">${statusBadge}</td>
                   <td class="p-2.5 text-center flex items-center justify-center gap-1.5">
-                    <button onclick="togglePaymentGateway('${g.id}')" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
-                    <button onclick="deletePaymentGateway('${g.id}')" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="togglePaymentGateway(this.dataset.id)" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">${toggleText}</button>
+                    <button type="button" data-id="${escapeHtml(g.id)}" onclick="deletePaymentGateway(this.dataset.id)" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف"><i class="bi bi-trash"></i></button>
                   </td>
                 </tr>
               `;
@@ -11204,14 +11221,16 @@ ${filename}
     }
 
     async function deletePaymentGateway(id) {
-      if (!confirm('آیا از حذف این درگاه اطمینان دارید؟')) return;
-      try {
-        const res = await apiFetch(`/payments/gateways/${id}`, { method: 'DELETE' });
-        showToast(res.message || 'درگاه با موفقیت حذف شد.', 'success');
-        loadPaymentGateways();
-      } catch (err) {
-        showToast(err.message || 'خطا در حذف درگاه', 'error');
-      }
+      return runGuardedAction(`deletePaymentGateway:${id}`, async () => {
+        if (!confirm('آیا از حذف این درگاه اطمینان دارید؟')) return;
+        try {
+          const res = await apiFetch(`/payments/gateways/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast(res.message || 'درگاه با موفقیت حذف شد.', 'success');
+          loadPaymentGateways();
+        } catch (err) {
+          showToast(err.message || 'خطا در حذف درگاه', 'error');
+        }
+      });
     }
 
     // ========================================================
@@ -11300,21 +11319,21 @@ ${filename}
           return `
             <tr class="hover:bg-slate-900/60 transition">
               <td class="p-3 font-bold text-white">${escapeHtml(b.name || 'ربات')}</td>
-              <td class="p-3 font-mono text-sky-400" dir="ltr">${b.username ? '@' + b.username.replace('@', '') : '-'}</td>
-              <td class="p-3 font-mono text-slate-400 text-[11px]" dir="ltr">${maskedToken}</td>
+              <td class="p-3 font-mono text-sky-400" dir="ltr">${b.username ? '@' + escapeHtml(b.username.replace('@', '')) : '-'}</td>
+              <td class="p-3 font-mono text-slate-400 text-[11px]" dir="ltr">${escapeHtml(maskedToken)}</td>
               <td class="p-3 font-mono" dir="ltr">${proxyBadge}</td>
               <td class="p-3 text-center">${statusBadge}</td>
               <td class="p-3 text-center flex items-center justify-center gap-1.5">
-                <button onclick="testBotToken('${b.id}')" id="btn-test-bot-${b.id}" class="px-2 py-1 rounded-lg bg-sky-600 text-white hover:bg-sky-500 font-bold text-xs transition flex items-center gap-1 shadow-sm" title="تست صحت و اتصال توکن ربات">
+                <button type="button" data-id="${escapeHtml(b.id)}" onclick="testBotToken(this.dataset.id)" id="btn-test-bot-${escapeHtml(b.id)}" class="px-2 py-1 rounded-lg bg-sky-600 text-white hover:bg-sky-500 font-bold text-xs transition flex items-center gap-1 shadow-sm" title="تست صحت و اتصال توکن ربات">
                   <i class="bi bi-broadcast"></i>
                   <span>تست</span>
                 </button>
                 ${!b.is_active ? `
-                  <button onclick="activateTelegramBot('${b.id}')" class="px-2.5 py-1 rounded-lg bg-sky-600/20 text-sky-300 hover:bg-sky-600 hover:text-white text-[11px] font-semibold transition">
+                  <button type="button" data-id="${escapeHtml(b.id)}" onclick="activateTelegramBot(this.dataset.id)" class="px-2.5 py-1 rounded-lg bg-sky-600/20 text-sky-300 hover:bg-sky-600 hover:text-white text-[11px] font-semibold transition">
                     فعال‌سازی
                   </button>
                 ` : ''}
-                <button onclick="deleteTelegramBot('${b.id}')" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف ربات">
+                <button type="button" data-id="${escapeHtml(b.id)}" onclick="deleteTelegramBot(this.dataset.id)" class="p-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف ربات">
                   <i class="bi bi-trash"></i>
                 </button>
               </td>
@@ -11365,11 +11384,11 @@ ${filename}
 
         if (res.success) {
           resBox.className = 'p-3 rounded-lg text-xs font-semibold bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 flex items-center gap-2';
-          resBox.innerHTML = `<i class="bi bi-check-circle-fill text-emerald-400 text-base"></i><span>✅ ${res.message}</span>`;
+          resBox.innerHTML = `<i class="bi bi-check-circle-fill text-emerald-400 text-base"></i><span>✅ ${escapeHtml(res.message)}</span>`;
           showToast('اتصال پروکسی به تلگرام با موفقیت تایید شد!', 'success');
         } else {
           resBox.className = 'p-3 rounded-lg text-xs font-medium bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-center gap-2';
-          resBox.innerHTML = `<i class="bi bi-exclamation-triangle-fill text-rose-400 text-base"></i><span>❌ ${res.message || res.error}</span>`;
+          resBox.innerHTML = `<i class="bi bi-exclamation-triangle-fill text-rose-400 text-base"></i><span>❌ ${escapeHtml(res.message || res.error)}</span>`;
           showToast('خطا در اتصال به پروکسی تلگرام', 'error');
         }
       } catch (err) {
@@ -11484,14 +11503,16 @@ ${filename}
     }
 
     async function deleteTelegramBot(id) {
-      if (!confirm('آیا از حذف این ربات اطمینان دارید؟')) return;
-      try {
-        await apiFetch(`/telegram-bots/${id}`, { method: 'DELETE' });
-        showToast('ربات با موفقیت حذف شد.', 'success');
-        loadTelegramBots();
-      } catch (err) {
-        showToast(err.message || 'خطا در حذف ربات', 'error');
-      }
+      return runGuardedAction(`deleteTelegramBot:${id}`, async () => {
+        if (!confirm('آیا از حذف این ربات اطمینان دارید؟')) return;
+        try {
+          await apiFetch(`/telegram-bots/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast('ربات با موفقیت حذف شد.', 'success');
+          loadTelegramBots();
+        } catch (err) {
+          showToast(err.message || 'خطا در حذف ربات', 'error');
+        }
+      });
     }
 
     // ========================================================
@@ -11632,18 +11653,18 @@ ${filename}
           ? (v.batch_id.length > 14 ? '#' + v.batch_id.slice(-6) : v.batch_id)
           : '-';
         const batchCell = v.batch_id
-          ? `<button type="button" onclick="copyRawText('${escapeHtml(v.batch_id)}', 'شناسه دسته')" class="px-2 py-0.5 rounded-[4px] bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 font-mono text-[10px] text-slate-300 hover:text-white transition" title="${escapeHtml(v.batch_id)} (کلیک برای کپی)" dir="ltr">${escapeHtml(shortBatch)}</button>`
+          ? `<button type="button" data-batch="${escapeHtml(v.batch_id)}" onclick="copyRawText(this.dataset.batch, 'شناسه دسته')" class="px-2 py-0.5 rounded-[4px] bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 font-mono text-[10px] text-slate-300 hover:text-white transition" title="${escapeHtml(v.batch_id)} (کلیک برای کپی)" dir="ltr">${escapeHtml(shortBatch)}</button>`
           : '<span class="text-slate-600">-</span>';
 
         const statusBadge = v.is_used
-          ? `<span class="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700" title="مصرف شده در ${v.used_at ? v.used_at.split('T')[0] : ''} توسط شناسه ${v.used_by_telegram_id || '-'}">مصرف شده</span>`
+          ? `<span class="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700" title="مصرف شده در ${escapeHtml(v.used_at ? v.used_at.split('T')[0] : '')} توسط شناسه ${escapeHtml(v.used_by_telegram_id || '-')}">مصرف شده</span>`
           : '<span class="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">آماده مصرف</span>';
 
         return `
           <tr class="transition">
             <td class="p-3 font-mono text-[#69b1ff] font-bold text-xs" dir="ltr">
               <div class="inline-flex items-center gap-1.5">
-                <button type="button" onclick="copyRawText('${escapeHtml(v.code)}', 'کد ووچر')" class="text-slate-400 hover:text-amber-300 transition" title="کپی کد ووچر"><i class="bi bi-copy text-[11px]"></i></button>
+                <button type="button" data-code="${escapeHtml(v.code)}" onclick="copyRawText(this.dataset.code, 'کد ووچر')" class="text-slate-400 hover:text-amber-300 transition" title="کپی کد ووچر"><i class="bi bi-copy text-[11px]"></i></button>
                 <span class="select-all text-amber-300">${escapeHtml(v.code)}</span>
               </div>
             </td>
@@ -11659,15 +11680,15 @@ ${filename}
             <td class="p-3 text-center">${statusBadge}</td>
             <td class="p-3 text-center">
               <div class="inline-flex items-center justify-center gap-1">
-                <button onclick="editVoucher('${v.id}')" class="p-1.5 rounded-[5px] bg-[#1677ff]/20 text-[#69b1ff] border border-[#1677ff]/35 hover:bg-[#1677ff] hover:text-white text-xs transition" title="ویرایش این کارت">
+                <button type="button" data-id="${escapeHtml(v.id)}" onclick="editVoucher(this.dataset.id)" class="p-1.5 rounded-[5px] bg-[#1677ff]/20 text-[#69b1ff] border border-[#1677ff]/35 hover:bg-[#1677ff] hover:text-white text-xs transition" title="ویرایش این کارت">
                   <i class="bi bi-pencil"></i>
                 </button>
                 ${v.batch_id ? `
-                  <button onclick="printVoucherBatch('${v.batch_id}')" class="p-1.5 rounded-[5px] bg-amber-500/20 text-amber-300 border border-amber-500/35 hover:bg-amber-600 hover:text-white text-xs transition" title="چاپ برگه A4 این دسته">
+                  <button type="button" data-batch="${escapeHtml(v.batch_id)}" onclick="printVoucherBatch(this.dataset.batch)" class="p-1.5 rounded-[5px] bg-amber-500/20 text-amber-300 border border-amber-500/35 hover:bg-amber-600 hover:text-white text-xs transition" title="چاپ برگه A4 این دسته">
                     <i class="bi bi-printer"></i>
                   </button>
                 ` : ''}
-                <button onclick="deleteVoucher('${v.id}')" class="p-1.5 rounded-[5px] bg-rose-500/20 text-rose-400 border border-rose-500/35 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف این کارت">
+                <button type="button" data-id="${escapeHtml(v.id)}" onclick="deleteVoucher(this.dataset.id)" class="p-1.5 rounded-[5px] bg-rose-500/20 text-rose-400 border border-rose-500/35 hover:bg-rose-600 hover:text-white text-xs transition" title="حذف این کارت">
                   <i class="bi bi-trash"></i>
                 </button>
               </div>
@@ -11679,26 +11700,20 @@ ${filename}
 
     // --- Voucher Downloads ---
     function downloadVoucherTemplate() {
-      const token = localStorage.getItem('admin_token');
-      const url = `${API_BASE}/vouchers/template${token ? '?token=' + encodeURIComponent(token) : ''}`;
+      const url = `${API_BASE}/vouchers/template`;
       window.open(url, '_blank');
     }
 
     function downloadUnusedVouchersExcel() {
-      const token = localStorage.getItem('admin_token');
-      const url = `${API_BASE}/vouchers/export-unused${token ? '?token=' + encodeURIComponent(token) : ''}`;
+      const url = `${API_BASE}/vouchers/export-unused`;
       window.open(url, '_blank');
     }
 
     function printVoucherBatch(batchId, customBotUser) {
-      const token = localStorage.getItem('admin_token');
       const botUser = customBotUser || (document.getElementById('voucher-bot-username')?.value) || window.currentActiveBotUsername || 'VPNPrivateSell_Bot';
       const cleanBot = botUser.replace(/^@/, '').trim();
-      let url = `${API_BASE}/vouchers/print/${batchId}`;
-      const params = [];
-      if (cleanBot) params.push(`bot_username=${encodeURIComponent(cleanBot)}`);
-      if (token) params.push(`token=${encodeURIComponent(token)}`);
-      if (params.length) url += `?${params.join('&')}`;
+      let url = `${API_BASE}/vouchers/print/${encodeURIComponent(batchId)}`;
+      if (cleanBot) url += `?bot_username=${encodeURIComponent(cleanBot)}`;
       window.open(url, '_blank');
     }
 
@@ -11714,14 +11729,16 @@ ${filename}
     }
 
     async function deleteVoucher(id) {
-      if (!confirm('آیا از حذف این ووچر اطمینان دارید؟')) return;
-      try {
-        await apiFetch(`/vouchers/${id}`, { method: 'DELETE' });
-        showToast('کارت ووچر با موفقیت حذف شد.', 'success');
-        loadVouchers();
-      } catch (err) {
-        showToast(err.message || 'خطا در حذف کارت', 'error');
-      }
+      return runGuardedAction(`deleteVoucher:${id}`, async () => {
+        if (!confirm('آیا از حذف این ووچر اطمینان دارید؟')) return;
+        try {
+          await apiFetch(`/vouchers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast('کارت ووچر با موفقیت حذف شد.', 'success');
+          loadVouchers();
+        } catch (err) {
+          showToast(err.message || 'خطا در حذف کارت', 'error');
+        }
+      });
     }
 
     // --- Product Cache Helper ---
@@ -11780,10 +11797,9 @@ ${filename}
       try {
         btn.disabled = true;
         btn.innerText = 'در حال خواندن و ثبت ووچرها...';
-        const token = localStorage.getItem('admin_token');
         const res = await fetch(`${API_BASE}/vouchers/upload`, {
           method: 'POST',
-          headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+          credentials: 'include',
           body: formData
         });
         const data = await res.json();
@@ -12247,6 +12263,7 @@ ${filename}
         const name = r.name || r.full_name || 'کاربر بدون نام';
         const username = r.username ? `@${r.username.replace('@','')}` : '—';
         const tgId = r.telegram_id || r.user_id || '—';
+        const refKey = String(r.telegram_id ?? r.user_id ?? r.referral_code ?? idx);
         const code = r.referral_code || '—';
         const count = r.invited_count ?? (r.invited_users ? r.invited_users.length : 0) ?? 0;
         const commissionToman = Math.round((r.total_commission_irr || r.total_commission || 0) / 10);
@@ -12275,7 +12292,7 @@ ${filename}
               ${commissionToman.toLocaleString()} تومان
             </td>
             <td class="p-3 text-xs text-center">
-              <button onclick="openReferralDetailsModal(${idx})" class="px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/30 transition text-xs flex items-center gap-1.5 mx-auto">
+              <button type="button" data-ref-key="${escapeHtml(refKey)}" onclick="openReferralDetailsModal(this.dataset.refKey)" class="px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/30 transition text-xs flex items-center gap-1.5 mx-auto">
                 <i class="bi bi-eye"></i>
                 <span>مشاهده کاربران (${count})</span>
               </button>
@@ -12322,8 +12339,9 @@ ${filename}
       }
     }
 
-    function openReferralDetailsModal(idx) {
-      const item = referralsDataCache[idx];
+    function openReferralDetailsModal(refKey) {
+      const keyStr = String(refKey ?? '');
+      const item = referralsDataCache.find((r, i) => String(r.telegram_id ?? r.user_id ?? r.referral_code ?? i) === keyStr);
       if (!item) return;
 
       const name = item.name || item.full_name || 'معرف';
@@ -12426,10 +12444,10 @@ ${filename}
               <div class="font-medium text-white">${escapeHtml(name)}</div>
               <div class="text-[11px] text-purple-400 font-mono" dir="ltr">${escapeHtml(username)}</div>
             </td>
-            <td class="p-3 text-xs font-mono text-slate-300" dir="ltr">${r.telegram_id || '—'}</td>
+            <td class="p-3 text-xs font-mono text-slate-300" dir="ltr">${escapeHtml(r.telegram_id || '—')}</td>
             <td class="p-3 text-xs text-center font-bold">
               <span class="px-2.5 py-1 rounded-lg bg-purple-500/15 text-purple-300 border border-purple-500/30 text-xs">
-                ${r.discount_percent}٪ تخفیف
+                ${escapeHtml(r.discount_percent)}٪ تخفیف
               </span>
             </td>
             <td class="p-3 text-xs text-center font-mono text-slate-300">${credit} تومان</td>
@@ -12438,11 +12456,11 @@ ${filename}
             <td class="p-3 text-xs text-center">${statusBadge}</td>
             <td class="p-3 text-xs text-center">
               <div class="flex items-center justify-center gap-1.5">
-                <button onclick="openEditResellerModal('${r.id}', ${r.discount_percent}, ${r.credit_limit_toman || 0}, '${escapeHtml(name)}')" class="px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/20 transition flex items-center gap-1 text-[11px]" title="ویرایش درصد تخفیف">
+                <button type="button" data-id="${escapeHtml(r.id)}" data-discount="${Number(r.discount_percent || 0)}" data-credit="${Number(r.credit_limit_toman || 0)}" data-name="${escapeHtml(name)}" onclick="openEditResellerModal(this.dataset.id, Number(this.dataset.discount), Number(this.dataset.credit), this.dataset.name)" class="px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/20 transition flex items-center gap-1 text-[11px]" title="ویرایش درصد تخفیف">
                   <i class="bi bi-pencil-square"></i>
                   <span>ویرایش درصد</span>
                 </button>
-                <button onclick="deleteReseller('${r.id}', '${escapeHtml(name)}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 transition flex items-center gap-1 text-[11px]" title="حذف دسترسی نمایندگی">
+                <button type="button" data-id="${escapeHtml(r.id)}" data-name="${escapeHtml(name)}" onclick="deleteReseller(this.dataset.id, this.dataset.name)" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 transition flex items-center gap-1 text-[11px]" title="حذف دسترسی نمایندگی">
                   <i class="bi bi-trash"></i>
                   <span>لغو</span>
                 </button>
@@ -12530,14 +12548,16 @@ ${filename}
     }
 
     async function deleteReseller(id, name) {
-      if (!confirm(`آیا از لغو دسترسی نمایندگی «${name}» اطمینان دارید؟`)) return;
-      try {
-        await apiFetch(`/resellers/${id}`, { method: 'DELETE' });
-        showToast('دسترسی نمایندگی کاربر لغو شد.', 'success');
-        loadResellers();
-      } catch (err) {
-        showToast(err.message || 'خطا در لغو نمایندگی', 'error');
-      }
+      return runGuardedAction(`deleteReseller:${id}`, async () => {
+        if (!confirm(`آیا از لغو دسترسی نمایندگی «${name}» اطمینان دارید؟`)) return;
+        try {
+          await apiFetch(`/resellers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast('دسترسی نمایندگی کاربر لغو شد.', 'success');
+          loadResellers();
+        } catch (err) {
+          showToast(err.message || 'خطا در لغو نمایندگی', 'error');
+        }
+      });
     }
 
     // =========================================================================
@@ -12773,7 +12793,7 @@ ${filename}
               <div class="font-bold text-white">✅ نتیجه اجرای کمپین:</div>
               <div>• تعداد مشتریان تارگت‌شده: <b>${r.targeted || 0} نفر</b></div>
               <div>• پیام‌های ارسالی موفق: <b class="text-emerald-400">${r.sent || 0} پیام</b></div>
-              <div>• کدتخفیف ارسالی: <b class="font-mono text-amber-300">${r.coupon_code || 'COMEBACK35'} (${r.discount_percent || 35}%)</b></div>
+              <div>• کدتخفیف ارسالی: <b class="font-mono text-amber-300">${escapeHtml(r.coupon_code || 'COMEBACK35')} (${Number(r.discount_percent) || 35}%)</b></div>
             </div>
           `;
         }
@@ -12976,14 +12996,15 @@ ${filename}
           let actorHtml = '<span class="text-slate-500">سیستم</span>';
           if (item.actor_id) {
             const uName = item.actor_name || 'کاربر';
-            const uHandle = item.actor_username ? `<a href="https://t.me/${item.actor_username}" target="_blank" class="text-cyan-400 hover:underline">@${escapeHtml(item.actor_username)}</a>` : '';
+            const cleanHandle = item.actor_username ? String(item.actor_username).replace(/^@/, '') : '';
+            const uHandle = cleanHandle ? `<a href="https://t.me/${encodeURIComponent(cleanHandle)}" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">@${escapeHtml(cleanHandle)}</a>` : '';
             actorHtml = `
               <div>
                 <div class="font-bold text-white flex items-center gap-1.5">
                   <span>${escapeHtml(uName)}</span>
                   ${uHandle}
                 </div>
-                <div class="text-[10px] text-slate-500 font-mono" dir="ltr">ID: ${item.actor_id}</div>
+                <div class="text-[10px] text-slate-500 font-mono" dir="ltr">ID: ${escapeHtml(item.actor_id)}</div>
               </div>
             `;
           }

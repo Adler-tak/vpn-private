@@ -4,7 +4,7 @@ import re
 import logging
 from datetime import datetime, timezone
 from aiogram import Router, F, Bot
-from aiogram.filters import CommandStart, CommandObject, Command
+from aiogram.filters import CommandStart, CommandObject, Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from sqlalchemy import select, func
@@ -221,10 +221,19 @@ async def handle_start(
 @router.message(Command("webapp"))
 @router.message(Command("app"))
 @router.message(Command("miniapp"))
-@router.message(F.text.func(lambda t: bool(t and any(k in t.lower() for k in [
-    "app", "مینی‌اپ", "مینی اپ", "ورود به مینی‌اپ", "ورود به مینی اپ",
-    "اپلیکیشن مدیریت سرویس", "miniapp", "webapp"
-]))))
+@router.message(
+    StateFilter(None),
+    F.text.func(lambda t: bool(t and t.strip().lower() in {
+        "app",
+        "miniapp",
+        "webapp",
+        "مینی‌اپ",
+        "مینی اپ",
+        "ورود به مینی‌اپ",
+        "ورود به مینی اپ",
+        "اپلیکیشن مدیریت سرویس",
+    }))
+)
 async def handle_webapp_command(message: Message, db_user: User, bot: Bot = None):
     """Send direct Telegram WebApp launching button and ensure chat menu button is active."""
     from app.bot.keyboards.default import get_effective_webapp_url

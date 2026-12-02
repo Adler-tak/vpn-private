@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query, Header, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
@@ -100,12 +100,19 @@ async def resolve_webapp_caller(
                 detail="امضای هویت تلگرام معتبر نیست. لطفاً مجدداً از درون ربات وارد شوید.",
             )
 
-    # Fallback to tg_id only in test/development environments or when no bot token is configured
+    # Fallback to tg_id strictly in explicit test environment when no active bot token is configured
     if tg_id_param:
-        app_env = getattr(settings, "ENVIRONMENT", "development")
-        if app_env in ("development", "test") or not settings.BOT_TOKEN:
+        app_env = str(getattr(settings, "ENVIRONMENT", "") or "").lower()
+        active_token = await _get_active_bot_token(db)
+        if app_env == "test" and not active_token:
             user_res = await db.execute(select(User).where(User.telegram_id == tg_id_param))
-            return user_res.scalars().first()
+            user = user_res.scalars().first()
+            if user and (user.is_banned or not user.is_active):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="حساب کاربری شما مسدود شده است و امکان استفاده از خدمات را ندارید.",
+                )
+            return user
 
     return None
 
@@ -136,48 +143,72 @@ async def get_webapp_user_data(
     db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """Fetch profile, subscriptions (active and expired), and renewal packages for Telegram Mini App."""
-    user = await resolve_webapp_caller(authorization, x_telegram_init_data, tg_id, db)
-    target_sub = None
+    authorization = authorization if isinstance(authorization, str) else None
+    x_telegram_init_data = x_telegram_init_data if isinstance(x_telegram_init_data, str) else None
+    tg_id = tg_id if isinstance(tg_id, int) else None
+    token = token if isinstance(token, str) else None
+    sub_id = sub_id if isinstance(sub_id, str) else None
 
-    # Resolve by sub_id or token if user not authenticated via Telegram initData
-    if not user and sub_id:
+    auth_user = await resolve_webapp_caller(authorization, x_telegram_init_data, tg_id, db)
+    if auth_user and (auth_user.is_banned or not auth_user.is_active):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="حساب کاربری شما مسدود شده است و امکان استفاده از خدمات را ندارید.",
+        )
+
+    target_sub = None
+    token_matched = False
+
+    # Resolve single subscription by sub_id or token when caller is not authenticated via Telegram initData
+    if not auth_user and token:
+        sub_res = await db.execute(select(Subscription).where(Subscription.subscription_token == token))
+        target_sub = sub_res.scalars().first()
+        if target_sub:
+            token_matched = True
+
+    if not auth_user and not target_sub and sub_id:
         try:
             s_uuid = uuid.UUID(sub_id)
             sub_res = await db.execute(select(Subscription).where(Subscription.id == s_uuid))
             target_sub = sub_res.scalars().first()
-            if target_sub:
-                user = await db.get(User, target_sub.user_id)
         except Exception:
             pass
 
-    if not user and token:
-        sub_res = await db.execute(select(Subscription).where(Subscription.subscription_token == token))
-        target_sub = sub_res.scalars().first()
-        if target_sub:
-            user = await db.get(User, target_sub.user_id)
+    if not auth_user and target_sub:
+        owner = await db.get(User, target_sub.user_id)
+        if not owner or owner.is_banned or not owner.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="حساب کاربری مرتبط با این اشتراک غیرفعال یا مسدود است.",
+            )
 
-    # Fetch subscriptions for the user (both ACTIVE and EXPIRED so user can renew!)
+    # Fetch subscriptions (full list only for authenticated user; single target_sub for token/sub_id view)
     subs_data = []
     sub_service = SubscriptionService(db)
+    allowed_statuses = {
+        SubscriptionStatus.ACTIVE,
+        SubscriptionStatus.EXPIRED,
+        SubscriptionStatus.SUSPENDED,
+        SubscriptionStatus.DISABLED,
+    }
 
-    if user:
+    all_subs: List[Subscription] = []
+    if auth_user:
         subs_query = await db.execute(
             select(Subscription)
             .where(
                 and_(
-                    Subscription.user_id == user.id,
-                    Subscription.status.in_([
-                        SubscriptionStatus.ACTIVE,
-                        SubscriptionStatus.EXPIRED,
-                        SubscriptionStatus.SUSPENDED,
-                        SubscriptionStatus.DISABLED,
-                    ]),
+                    Subscription.user_id == auth_user.id,
+                    Subscription.status.in_(list(allowed_statuses)),
                 )
             )
             .order_by(Subscription.created_at.desc())
         )
         all_subs = list(subs_query.scalars().all())
+    elif target_sub and target_sub.status in allowed_statuses:
+        all_subs = [target_sub]
 
+    if all_subs:
         now = datetime.now(timezone.utc)
         for s in all_subs:
             limit_b = s.traffic_limit_bytes or 0
@@ -196,15 +227,17 @@ async def get_webapp_user_data(
                 diff = exp - now
                 rem_days = max(0, diff.days)
 
-            # Unify connection details & direct links with Telegram bot logic
-            sub_url = f"{settings.SERVER_HOST}/sub/{s.subscription_token}"
+            # Expose connection links only to authenticated user or matching subscription token holder
+            can_view_secrets = bool(auth_user or token_matched)
+            sub_url = f"{settings.SERVER_HOST}/sub/{s.subscription_token}" if can_view_secrets else ""
             direct_link = ""
             flag_emoji = "🌐"
             loc_title = "سرور اختصاصی"
             try:
                 conn_info = await sub_service.get_connection_details(s.id)
-                sub_url = conn_info.get("subscription_url") or sub_url
-                direct_link = conn_info.get("direct_link") or ""
+                if can_view_secrets:
+                    sub_url = conn_info.get("subscription_url") or sub_url
+                    direct_link = conn_info.get("direct_link") or ""
                 flag_emoji = conn_info.get("flag") or flag_emoji
                 loc_title = conn_info.get("location") or loc_title
             except Exception as e_conn:
@@ -258,10 +291,10 @@ async def get_webapp_user_data(
     effective_bot = await get_effective_bot_username(db)
 
     wallet_balance = 0
-    if user:
-        wallet = user.wallet
+    if auth_user:
+        wallet = auth_user.wallet
         if not wallet:
-            w_res = await db.execute(select(Wallet).where(Wallet.user_id == user.id))
+            w_res = await db.execute(select(Wallet).where(Wallet.user_id == auth_user.id))
             wallet = w_res.scalars().first()
         if wallet:
             wallet_balance = wallet.balance_toman
@@ -269,13 +302,13 @@ async def get_webapp_user_data(
     return {
         "success": True,
         "user": {
-            "id": str(user.id) if user else None,
-            "telegram_id": user.telegram_id if user else (tg_id or 0),
-            "first_name": user.first_name if user else "کاربر گرامی",
-            "username": user.username if user else "",
+            "id": str(auth_user.id),
+            "telegram_id": auth_user.telegram_id,
+            "first_name": auth_user.first_name or "کاربر گرامی",
+            "username": auth_user.username or "",
             "balance_toman": wallet_balance,
-            "role": user.role if user else "user",
-        } if user else None,
+            "role": auth_user.role or "user",
+        } if auth_user else None,
         "subscriptions": subs_data,
         "products": products_data,
         "flash_sale": flash_sale_info,
@@ -324,15 +357,57 @@ async def webapp_renew_subscription(
     effective_price_toman = FlashSaleService.calculate_discounted_price(product.price_toman)
     effective_price_irr = effective_price_toman * 10
 
-    # Check wallet balance
+    # Check wallet existence and perform atomic conditional debit to prevent double-spend races
     wallet = user.wallet
     if not wallet:
         w_res = await db.execute(select(Wallet).where(Wallet.user_id == user.id))
         wallet = w_res.scalars().first()
-    
-    current_balance = wallet.balance_toman if wallet else 0
-    if current_balance < effective_price_toman:
-        diff = effective_price_toman - current_balance
+
+    if not wallet:
+        diff = effective_price_toman
+        return {
+            "success": False,
+            "needs_topup": True,
+            "message": f"موجودی کیف پول شما کافی نیست. کسری: {diff:,} تومان",
+            "required_toman": effective_price_toman,
+            "current_balance": 0,
+            "shortage_toman": diff,
+        }
+
+    wallet_id = wallet.id
+    user_id = user.id
+    product_id = product.id
+    product_name = product.name
+    sub_server_id = sub.server_id
+    sub_panel_id = sub.panel_id
+    sub_inbound_id = sub.inbound_id
+    sub_client_uuid = sub.client_uuid
+    sub_client_email = sub.client_email
+    sub_protocol = sub.protocol or "vless"
+    sub_token = sub.subscription_token
+
+    # Calculate new traffic & expiry before committing debit
+    now = datetime.now(timezone.utc)
+    add_traffic_bytes = product.traffic_bytes or int(product.traffic_gb * (1024**3))
+    base_limit = max(sub.traffic_limit_bytes or 0, sub.traffic_used_bytes or 0)
+    new_traffic_limit_bytes = base_limit + add_traffic_bytes
+
+    current_expiry = sub.expires_at or now
+    if current_expiry.tzinfo is None:
+        current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+    base_date = max(now, current_expiry)
+    new_expires_at = base_date + timedelta(days=product.duration_days)
+
+    # 1. Atomic conditional SQL debit before calling remote 3X-UI panel
+    debit_res = await db.execute(
+        update(Wallet)
+        .where(and_(Wallet.id == wallet_id, Wallet.balance_irr >= effective_price_irr))
+        .values(balance_irr=Wallet.balance_irr - effective_price_irr)
+    )
+    if debit_res.rowcount != 1:
+        await db.refresh(wallet)
+        current_balance = wallet.balance_toman
+        diff = max(0, effective_price_toman - current_balance)
         return {
             "success": False,
             "needs_topup": True,
@@ -341,63 +416,12 @@ async def webapp_renew_subscription(
             "current_balance": current_balance,
             "shortage_toman": diff,
         }
+    await db.commit()
 
-    # 1. Deduct balance in IRR (Toman * 10)
-    if wallet:
-        wallet.balance_irr -= effective_price_irr
-
-    # 2. Add traffic & duration to subscription (unify with bot logic: add package volume to quota)
-    now = datetime.now(timezone.utc)
-    add_traffic_bytes = product.traffic_bytes or int(product.traffic_gb * (1024**3))
-    base_limit = max(sub.traffic_limit_bytes or 0, sub.traffic_used_bytes or 0)
-    sub.traffic_limit_bytes = base_limit + add_traffic_bytes
-
-    current_expiry = sub.expires_at or now
-    if current_expiry.tzinfo is None:
-        current_expiry = current_expiry.replace(tzinfo=timezone.utc)
-    base_date = max(now, current_expiry)
-    sub.expires_at = base_date + timedelta(days=product.duration_days)
-    sub.status = SubscriptionStatus.ACTIVE
-    sub.alert_traffic_sent = False
-    sub.alert_time_sent = False
-
-    # 3. Create Order and Payment record for accounting and audit trail
-    order = Order(
-        id=uuid.uuid4(),
-        user_id=user.id,
-        product_id=product.id,
-        server_id=sub.server_id,
-        total_price_irr=effective_price_irr,
-        status=OrderStatus.COMPLETED,
-    )
-    db.add(order)
-
-    payment = Payment(
-        id=uuid.uuid4(),
-        order_id=order.id,
-        user_id=user.id,
-        amount_irr=effective_price_irr,
-        provider=PaymentMethod.WALLET,
-        status=PaymentStatus.PAID,
-        tracking_code=f"WAL-{uuid.uuid4().hex[:8].upper()}",
-        paid_at=now,
-    )
-    db.add(payment)
-
-    accounting_svc = AccountingService(db)
+    # 2. Sync client settings with remote 3X-UI / VPN-UI panel; atomically refund on failure
     try:
-        await accounting_svc.record_order_purchase_from_wallet(
-            user_id=str(user.id),
-            order_id=str(order.id),
-            amount_irr=effective_price_irr,
-        )
-    except Exception as acct_err:
-        logger.warning(f"Accounting ledger write skipped for web renew: {acct_err}")
-
-    # 4. Sync client settings with remote 3X-UI / VPN-UI panel
-    try:
-        panel = await db.get(Panel, sub.panel_id)
-        inbound = await db.get(Inbound, sub.inbound_id)
+        panel = await db.get(Panel, sub_panel_id) if sub_panel_id else None
+        inbound = await db.get(Inbound, sub_inbound_id) if sub_inbound_id else None
         if panel and inbound and panel.is_active:
             from app.integrations.xui.client import ThreeXUIClient
             from app.integrations.xui.adapter import ThreeXUIPanelAdapter
@@ -410,36 +434,85 @@ async def webapp_renew_subscription(
             )
             adapter = ThreeXUIPanelAdapter(client)
             remote_inb = getattr(inbound, "remote_inbound_id", getattr(inbound, "panel_inbound_id", 1))
-            expiry_ms = int(sub.expires_at.timestamp() * 1000)
+            expiry_ms = int(new_expires_at.timestamp() * 1000)
             spec = ClientSpec(
-                id=sub.client_uuid,
-                email=sub.client_email,
-                flow="xtls-rprx-vision" if sub.protocol.lower() == "vless" else "",
-                limitIp=inbound.max_clients or 2,
-                totalGB=sub.traffic_limit_bytes,
+                id=sub_client_uuid,
+                email=sub_client_email,
+                flow="xtls-rprx-vision" if sub_protocol.lower() == "vless" else "",
+                limitIp=2,
+                totalGB=new_traffic_limit_bytes,
                 expiryTime=expiry_ms,
                 enable=True,
-                subId=sub.subscription_token,
+                subId=sub_token,
             )
-            await adapter.update_client(remote_inb, sub.client_uuid, spec)
-            logger.info(f"MiniApp Renew: Successfully synced client {sub.client_email} to panel {panel.name}")
+            await adapter.update_client(remote_inb, sub_client_uuid, spec)
+            logger.info(f"MiniApp Renew: Successfully synced client {sub_client_email} to panel {panel.name}")
     except Exception as exc:
-        logger.error(f"MiniApp Renew: Panel sync failed for sub {sub.id}: {exc}")
+        logger.error(f"MiniApp Renew: Panel sync failed for sub {sub_uuid}: {exc}")
         await db.rollback()
+        await db.execute(
+            update(Wallet)
+            .where(Wallet.id == wallet_id)
+            .values(balance_irr=Wallet.balance_irr + effective_price_irr)
+        )
+        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="خطا در برقراری ارتباط با سرور VPN. هزینه از حساب شما کسر نگردید و تمدید انجام نشد.",
         )
 
+    # 3. Apply subscription update, Order, Payment, and Accounting ledger
+    sub = await db.get(Subscription, sub_uuid)
+    sub.traffic_limit_bytes = new_traffic_limit_bytes
+    sub.expires_at = new_expires_at
+    sub.status = SubscriptionStatus.ACTIVE
+    sub.alert_traffic_sent = False
+    sub.alert_time_sent = False
+
+    order = Order(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        product_id=product_id,
+        server_id=sub_server_id,
+        total_price_irr=effective_price_irr,
+        status=OrderStatus.COMPLETED,
+    )
+    db.add(order)
+
+    payment = Payment(
+        id=uuid.uuid4(),
+        order_id=order.id,
+        user_id=user_id,
+        amount_irr=effective_price_irr,
+        provider=PaymentMethod.WALLET,
+        status=PaymentStatus.PAID,
+        tracking_code=f"WAL-{uuid.uuid4().hex[:8].upper()}",
+        paid_at=now,
+    )
+    db.add(payment)
+
+    accounting_svc = AccountingService(db)
+    try:
+        await accounting_svc.record_order_purchase_from_wallet(
+            user_id=str(user_id),
+            order_id=str(order.id),
+            amount_irr=effective_price_irr,
+        )
+    except Exception as acct_err:
+        logger.warning(f"Accounting ledger write skipped for web renew: {acct_err}")
+
     await db.commit()
+    wallet = await db.get(Wallet, wallet_id)
+    if wallet:
+        await db.refresh(wallet)
 
     logger.info(
-        f"MiniApp Renew SUCCESS: User {user.id} renewed sub {sub.id} with product {product.name} ({effective_price_toman} Toman)"
+        f"MiniApp Renew SUCCESS: User {user_id} renewed sub {sub.id} with product {product_name} ({effective_price_toman} Toman)"
     )
 
     return {
         "success": True,
-        "message": f"اشتراک شما با موفقیت با بسته «{product.name}» تمدید/ارتقا یافت.",
+        "message": f"اشتراک شما با موفقیت با بسته «{product_name}» تمدید/ارتقا یافت.",
         "new_balance": wallet.balance_toman if wallet else 0,
         "remaining_gb": sub.remaining_gb,
         "expires_at": sub.expires_at.isoformat(),
@@ -536,8 +609,9 @@ async def _resolve_user_helper(
         except Exception:
             pass
 
-    app_env = getattr(settings, "ENVIRONMENT", "development")
-    if app_env in ("development", "test") or not settings.BOT_TOKEN:
+    app_env = str(getattr(settings, "ENVIRONMENT", "") or "").lower()
+    active_token = await _get_active_bot_token(db)
+    if app_env == "test" and not active_token:
         if tg_id:
             user_res = await db.execute(select(User).where(User.telegram_id == tg_id))
             user = user_res.scalars().first()
@@ -758,12 +832,12 @@ async def webapp_toggle_auto_renew(
         raise HTTPException(status_code=401, detail="احراز هویت تلگرام الزامی است.")
     if auth_user.is_banned or not auth_user.is_active:
         raise HTTPException(status_code=403, detail="حساب کاربری شما مسدود شده است.")
-    if auth_user.id != sub.user_id and (not sub.user or auth_user.telegram_id != sub.user.telegram_id):
+    if auth_user.id != sub.user_id:
         raise HTTPException(status_code=403, detail="شما دسترسی به این اشتراک ندارید.")
 
     result = await AutoRenewService.toggle_auto_renew(
         subscription_id=sub.id,
-        user_id=user.id,
+        user_id=auth_user.id,
         session=db,
     )
     return result

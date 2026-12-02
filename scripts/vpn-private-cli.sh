@@ -63,7 +63,7 @@ prompt_read() {
     local input_val=""
     printf "%b" "$prompt_msg" > "$TTY_DEV"
     read -r input_val < "$TTY_DEV" || true
-    eval "$var_name=\"\$input_val\""
+    printf -v "$var_name" '%s' "$input_val"
 }
 
 pause_prompt() {
@@ -319,6 +319,31 @@ edit_settings() {
     pause_prompt
 }
 
+_upsert_env_var() {
+    local env_file="$1"
+    local env_key="$2"
+    local env_val="$3"
+    local tmp_file
+    tmp_file="$(mktemp)"
+    local found=0
+    if [ -f "$env_file" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [[ "$line" == "${env_key}="* ]]; then
+                printf '%s=%s\n' "$env_key" "$env_val" >> "$tmp_file"
+                found=1
+            else
+                printf '%s\n' "$line" >> "$tmp_file"
+            fi
+        done < "$env_file"
+    fi
+    if [ "$found" -eq 0 ]; then
+        printf '%s=%s\n' "$env_key" "$env_val" >> "$tmp_file"
+    fi
+    cat "$tmp_file" > "$env_file"
+    rm -f "$tmp_file"
+    chmod 600 "$env_file" 2>/dev/null || true
+}
+
 reset_admin_credentials() {
     show_banner
     echo -e "${BOLD}${YELLOW}=== Reset Web Admin Credentials & Unblock IPs ===${NC}\n"
@@ -332,42 +357,35 @@ reset_admin_credentials() {
     fi
 
     if [ -n "$new_adm_user" ]; then
-        if grep -q '^ADMIN_WEB_USERNAME=' "$INSTALL_DIR/.env" 2>/dev/null; then
-            sed -i "s/^ADMIN_WEB_USERNAME=.*/ADMIN_WEB_USERNAME=${new_adm_user}/" "$INSTALL_DIR/.env"
-        else
-            echo "ADMIN_WEB_USERNAME=${new_adm_user}" >> "$INSTALL_DIR/.env"
-        fi
+        _upsert_env_var "$INSTALL_DIR/.env" "ADMIN_WEB_USERNAME" "$new_adm_user"
     fi
-    if grep -q '^ADMIN_WEB_PASSWORD=' "$INSTALL_DIR/.env" 2>/dev/null; then
-        sed -i "s/^ADMIN_WEB_PASSWORD=.*/ADMIN_WEB_PASSWORD=${new_adm_pass}/" "$INSTALL_DIR/.env"
-    else
-        echo "ADMIN_WEB_PASSWORD=${new_adm_pass}" >> "$INSTALL_DIR/.env"
-    fi
+    _upsert_env_var "$INSTALL_DIR/.env" "ADMIN_WEB_PASSWORD" ""
 
-    $DC exec -T vpn-api python -c "
+    $DC exec -T -e NEW_ADM_USER="$new_adm_user" -e NEW_ADM_PASS="$new_adm_pass" vpn-api python - <<'PY' 2>/dev/null || true
 import asyncio
+import os
 import bcrypt
 from app.services.settings_service import SettingsService
 from app.api.routes.admin import security_store
 
 async def main():
-    if '$new_adm_user':
-        await SettingsService.set_value('ADMIN_WEB_USERNAME', '$new_adm_user')
-    await SettingsService.set_value('ADMIN_WEB_PASSWORD', '$new_adm_pass')
-    try:
-        pw_hash = bcrypt.hashpw(b'''$new_adm_pass''', bcrypt.gensalt()).decode('utf-8')
-        await SettingsService.set_value('ADMIN_WEB_PASSWORD_HASH', pw_hash)
-    except Exception:
-        pass
-    if hasattr(security_store, 'clear_all_blocks'):
+    new_user = os.environ.get("NEW_ADM_USER", "").strip()
+    new_pass = os.environ.get("NEW_ADM_PASS", "")
+    if new_user:
+        await SettingsService.set_value("ADMIN_WEB_USERNAME", new_user)
+    if new_pass:
+        pw_hash = bcrypt.hashpw(new_pass.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        await SettingsService.set_value("ADMIN_WEB_PASSWORD", "")
+        await SettingsService.set_value("ADMIN_WEB_PASSWORD_HASH", pw_hash)
+    if hasattr(security_store, "clear_all_blocks"):
         security_store.clear_all_blocks()
     else:
-        getattr(security_store, '_failed_attempts', {}).clear()
-        getattr(security_store, '_blocked_ips', {}).clear()
-    print('SUCCESS')
+        getattr(security_store, "_failed_attempts", {}).clear()
+        getattr(security_store, "_blocked_ips", {}).clear()
+    print("SUCCESS")
 
 asyncio.run(main())
-" 2>/dev/null || true
+PY
 
     echo -e "\n${GREEN}[✓] Web Admin credentials updated and all IP blocks cleared successfully.${NC}"
     pause_prompt

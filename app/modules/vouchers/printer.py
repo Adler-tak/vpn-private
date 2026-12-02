@@ -1,5 +1,6 @@
 """High-Resolution Printable HTML Page Generator for Physical Voucher Cards."""
 import html
+import json
 from typing import List
 from app.database.models.voucher import Voucher
 from app.modules.vouchers.service import generate_qr_base64
@@ -12,6 +13,9 @@ def render_printable_vouchers_html(
 ) -> str:
     """Generate high-resolution printable HTML with standard 8 cards per A4 page."""
     clean_bot = bot_username.lstrip("@").strip() if bot_username and bot_username.strip() else "VPNPrivateSell_Bot"
+    safe_bot = html.escape(clean_bot, quote=True)
+    safe_batch_id = html.escape(str(batch_id or ""), quote=True)
+    js_clean_bot = json.dumps(clean_bot).replace("</", "<\\/")
     total_cards = len(vouchers)
     cards_per_sheet = 8  # 2 columns x 4 rows
     sheets = [vouchers[i:i + cards_per_sheet] for i in range(0, total_cards, cards_per_sheet)]
@@ -29,20 +33,24 @@ def render_printable_vouchers_html(
 
             # Determine Title and Specs
             if v.voucher_type == "plan" and v.product:
-                plan_name = html.escape(v.product.name)
-                plan_spec = f"{v.product.duration_days} روزه  •  حجم: {v.product.traffic_display}"
+                plan_name = html.escape(str(v.product.name or ""), quote=True)
+                plan_spec = html.escape(f"{v.product.duration_days} روزه  •  حجم: {v.product.traffic_display}", quote=True)
                 type_badge = "کارت اشتراک اختصاصی"
             elif v.voucher_type == "plan":
                 plan_name = "اشتراک اختصاصی اینترنت"
                 plan_spec = "پلن پریمیوم پرسرعت"
                 type_badge = "کارت اشتراک اختصاصی"
             else:
-                plan_name = f"کارت هدیه: {v.amount_toman:,} تومان"
+                plan_name = html.escape(f"کارت هدیه: {v.amount_toman:,} تومان", quote=True)
                 plan_spec = "شارژ مستقیم و آنی کیف پول کاربری"
                 type_badge = "کارت هدیه کیف پول"
 
-            exp_label = f"انقضا: {v.expires_at.strftime('%Y-%m-%d')}" if v.expires_at else "اعتبار: نامحدود ♾️"
-            serial_no = f"SN: {batch_id[-8:].upper()}-{card_index:04d}"
+            exp_label = html.escape(
+                f"انقضا: {v.expires_at.strftime('%Y-%m-%d')}" if v.expires_at else "اعتبار: نامحدود ♾️",
+                quote=True,
+            )
+            serial_no = html.escape(f"SN: {str(batch_id or '')[-8:].upper()}-{card_index:04d}", quote=True)
+            safe_code = html.escape(str(v.code or ""), quote=True)
 
             card_html = f"""
             <div class="card">
@@ -68,7 +76,7 @@ def render_printable_vouchers_html(
                     <!-- Scratch Box -->
                     <div class="scratch-box">
                         <div class="scratch-hint">░░ محل خراشیدن اسکرچ ░░</div>
-                        <div class="scratch-code">{v.code}</div>
+                        <div class="scratch-code">{safe_code}</div>
                     </div>
 
                     <!-- Footer: QR & Instructions -->
@@ -78,7 +86,7 @@ def render_printable_vouchers_html(
                         </div>
                         <div class="info-col">
                             <div class="step-guide">اسکن با دوربین یا ارسال در ربات:</div>
-                            <div class="bot-link">t.me/{clean_bot}</div>
+                            <div class="bot-link">t.me/{safe_bot}</div>
                             <div class="meta-row">
                                 <span class="serial">{serial_no}</span>
                                 <span class="expiry">{exp_label}</span>
@@ -103,7 +111,7 @@ def render_printable_vouchers_html(
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>چاپ کارت‌های ووچر فیزیکی - دوره {batch_id}</title>
+    <title>چاپ کارت‌های ووچر فیزیکی - دوره {safe_batch_id}</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;700;800&family=JetBrains+Mono:wght@700&display=swap');
 
@@ -425,10 +433,10 @@ def render_printable_vouchers_html(
         <div class="toolbar-info">
             <h2>🖨 پیش‌نمایش و چاپ کارت‌های فیزیکی اسکرچ ووچر</h2>
             <div class="toolbar-meta">
-                <span>شناسه بچ: <b>{batch_id}</b></span>
+                <span>شناسه بچ: <b>{safe_batch_id}</b></span>
                 <span>تعداد کارت‌ها: <b>{total_cards} عدد</b></span>
                 <span>تعداد صفحات: <b>{total_pages} صفحه A4</b> (۸ کارت در هر برگه)</span>
-                <span style="background: rgba(212,175,55,0.15); border: 1px solid rgba(212,175,55,0.4); padding: 2px 8px; border-radius: 6px; color: #ffd700;">ربات تلگرام: <b>@{clean_bot}</b></span>
+                <span style="background: rgba(212,175,55,0.15); border: 1px solid rgba(212,175,55,0.4); padding: 2px 8px; border-radius: 6px; color: #ffd700;">ربات تلگرام: <b>@{safe_bot}</b></span>
                 <button type="button" onclick="changePrintBot()" style="background: #252836; color: #d4af37; border: 1px solid #d4af37; padding: 3px 8px; border-radius: 6px; font-size: 11px; cursor: pointer; font-weight: bold;">✏️ تغییر ربات چاپ</button>
             </div>
         </div>
@@ -448,7 +456,7 @@ def render_printable_vouchers_html(
 
     <script>
     function changePrintBot() {{
-        const cur = '{clean_bot}';
+        const cur = {js_clean_bot};
         const nextBot = prompt('نام کاربری ربات تلگرام جهت چاپ روی کارت‌ها و کیوآرکد (بدون @):', cur);
         if (nextBot && nextBot.trim() && nextBot.trim().replace(/^@/, '') !== cur) {{
             const u = new URL(window.location.href);

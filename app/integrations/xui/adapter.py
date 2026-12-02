@@ -264,12 +264,14 @@ class ThreeXUIPanelAdapter:
             client_data = {}
 
         port = inbound_data.get("port", 443)
-        remark = urllib.parse.quote(str(client_data.get("remark") or inbound_data.get("remark") or "VPN-Private"))
+        raw_remark = str(client_data.get("remark") or inbound_data.get("remark") or "VPN-Private")
+        remark = urllib.parse.quote(raw_remark)
         raw_stream = inbound_data.get("stream_settings")
         stream = raw_stream if isinstance(raw_stream, dict) else {}
         network = str(stream.get("network") or "tcp")
         security = str(stream.get("security") or "none")
         sni = ""
+        raw_path = ""
         path = ""
         host_header = ""
 
@@ -293,13 +295,15 @@ class ThreeXUIPanelAdapter:
         if network == "ws":
             ws_settings = stream.get("wsSettings")
             ws_dict = ws_settings if isinstance(ws_settings, dict) else {}
-            path = urllib.parse.quote(str(ws_dict.get("path") or "/"))
+            raw_path = str(ws_dict.get("path") or "/")
+            path = urllib.parse.quote(raw_path)
             headers = ws_dict.get("headers")
             host_header = str(headers.get("Host", "") if isinstance(headers, dict) else "")
         elif network == "grpc":
             grpc_settings = stream.get("grpcSettings")
             grpc_dict = grpc_settings if isinstance(grpc_settings, dict) else {}
-            path = urllib.parse.quote(str(grpc_dict.get("serviceName") or ""))
+            raw_path = str(grpc_dict.get("serviceName") or "")
+            path = urllib.parse.quote(raw_path)
 
         client_id = str(client_data.get("id") or client_data.get("client_uuid") or client_data.get("password") or "")
 
@@ -333,7 +337,7 @@ class ThreeXUIPanelAdapter:
         elif proto == "vmess":
             vmess_payload = {
                 "v": "2",
-                "ps": remark,
+                "ps": raw_remark,
                 "add": server_host,
                 "port": port,
                 "id": client_id,
@@ -341,7 +345,7 @@ class ThreeXUIPanelAdapter:
                 "net": network,
                 "type": "none",
                 "host": host_header or sni,
-                "path": path,
+                "path": raw_path,
                 "tls": security if security in ("tls",) else "",
                 "sni": sni,
             }

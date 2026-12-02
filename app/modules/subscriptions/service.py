@@ -35,6 +35,21 @@ class SubscriptionService:
         from app.integrations.factory import get_panel_adapter
         return get_panel_adapter(panel, timeout=15.0, verify_ssl=False)
 
+    async def _close_adapter(self, adapter: Any) -> None:
+        if adapter is None:
+            return
+        client = getattr(adapter, "client", None)
+        if client is not None and hasattr(client, "close"):
+            try:
+                await client.close()
+            except Exception:
+                pass
+        elif hasattr(adapter, "close"):
+            try:
+                await adapter.close()
+            except Exception:
+                pass
+
     async def provision_subscription_for_order(
         self,
         order_id: uuid.UUID,
@@ -181,6 +196,7 @@ class SubscriptionService:
                 from app.integrations.vpn_ui.adapter import VpnUIPanelAdapter
                 from app.integrations.vpn_ui.schemas import WireGuardClientSpec, OpenVPNClientSpec
 
+                successful_pairs = []
                 for panel_obj, inbs in panels_map.items():
                     adapter = self._get_panel_adapter(panel_obj)
                     remote_ids = [ib.remote_inbound_id for ib in inbs]
@@ -196,7 +212,11 @@ class SubscriptionService:
                                 subId=sub_id,
                             )
                             for ib in inbs:
-                                await adapter.add_wireguard_client(ib.remote_inbound_id, wg_spec)
+                                try:
+                                    await adapter.add_wireguard_client(ib.remote_inbound_id, wg_spec)
+                                    successful_pairs.append((ib, panel_obj))
+                                except Exception as e_wg:
+                                    logger.error(f"Failed to add WireGuard client to inbound {ib.remote_inbound_id}: {e_wg}")
                         elif isinstance(adapter, VpnUIPanelAdapter) and protocol.lower() in ("amneziawg", "awg"):
                             wg_spec = WireGuardClientSpec(
                                 id=client_uuid,
@@ -208,7 +228,11 @@ class SubscriptionService:
                                 subId=sub_id,
                             )
                             for ib in inbs:
-                                await adapter.add_amneziawg_client(ib.remote_inbound_id, wg_spec)
+                                try:
+                                    await adapter.add_amneziawg_client(ib.remote_inbound_id, wg_spec)
+                                    successful_pairs.append((ib, panel_obj))
+                                except Exception as e_awg:
+                                    logger.error(f"Failed to add AmneziaWG client to inbound {ib.remote_inbound_id}: {e_awg}")
                         elif isinstance(adapter, VpnUIPanelAdapter) and protocol.lower() == "openvpn":
                             ovpn_spec = OpenVPNClientSpec(
                                 id=client_uuid,
@@ -220,21 +244,33 @@ class SubscriptionService:
                                 subId=sub_id,
                             )
                             for ib in inbs:
-                                await adapter.add_openvpn_client(ib.remote_inbound_id, ovpn_spec)
+                                try:
+                                    await adapter.add_openvpn_client(ib.remote_inbound_id, ovpn_spec)
+                                    successful_pairs.append((ib, panel_obj))
+                                except Exception as e_ovpn:
+                                    logger.error(f"Failed to add OpenVPN client to inbound {ib.remote_inbound_id}: {e_ovpn}")
                         else:
                             await adapter.add_clients_to_inbounds(remote_ids, spec)
+                            for ib in inbs:
+                                successful_pairs.append((ib, panel_obj))
                         logger.info(
-                            f"Added unlimited client {client_email} to inbounds {remote_ids} on panel {panel_obj.name}"
+                            f"Added multi-location client {client_email} to inbounds {remote_ids} on panel {panel_obj.name}"
                         )
                     except Exception as e_batch:
                         logger.warning(f"Batch add client failed: {e_batch}, trying individually...")
                         for ib in inbs:
                             try:
                                 await adapter.add_client(ib.remote_inbound_id, spec)
+                                successful_pairs.append((ib, panel_obj))
                             except Exception as e_indiv:
                                 logger.error(f"Failed to add client to inbound {ib.remote_inbound_id}: {e_indiv}")
+                    finally:
+                        await self._close_adapter(adapter)
 
-                primary_inbound, primary_panel = matched_pairs[0]
+                if not successful_pairs:
+                    raise ProvisioningError("ایجاد اکانت در هیچ‌یک از پنل‌های انتخابی با موفقیت انجام نشد.")
+
+                primary_inbound, primary_panel = successful_pairs[0]
                 srv_res = await self.session.execute(
                     select(Server).where(Server.panel_id == primary_panel.id, Server.is_active.is_(True))
                 )
@@ -291,14 +327,14 @@ class SubscriptionService:
                 order.status = OrderStatus.ACTIVE
                 order.server_id = primary_server.id
 
-                for ib, _ in matched_pairs:
+                for ib, _ in successful_pairs:
                     ib.client_count += 1
                 if primary_server:
                     primary_server.current_clients += 1
                 await self.session.flush()
 
                 logger.info(
-                    f"Successfully provisioned unlimited multi-location subscription {subscription.id} across {len(matched_pairs)} inbounds"
+                    f"Successfully provisioned unlimited multi-location subscription {subscription.id} across {len(successful_pairs)} inbounds"
                 )
                 return subscription
 
@@ -312,44 +348,47 @@ class SubscriptionService:
                 )
 
                 adapter = self._get_panel_adapter(panel)
-                from app.integrations.vpn_ui.adapter import VpnUIPanelAdapter
-                from app.integrations.vpn_ui.schemas import WireGuardClientSpec, OpenVPNClientSpec
-                if isinstance(adapter, VpnUIPanelAdapter) and protocol.lower() == "wireguard":
-                    wg_spec = WireGuardClientSpec(
-                        id=client_uuid,
-                        email=client_email,
-                        totalGB=product.traffic_bytes,
-                        expiryTime=expiry_ms,
-                        enable=True,
-                        tgId=int(user.telegram_id) if user.telegram_id else 0,
-                        subId=sub_id,
-                    )
-                    add_res = await adapter.add_wireguard_client(inbound.remote_inbound_id, wg_spec)
-                elif isinstance(adapter, VpnUIPanelAdapter) and protocol.lower() in ("amneziawg", "awg"):
-                    wg_spec = WireGuardClientSpec(
-                        id=client_uuid,
-                        email=client_email,
-                        totalGB=product.traffic_bytes,
-                        expiryTime=expiry_ms,
-                        enable=True,
-                        tgId=int(user.telegram_id) if user.telegram_id else 0,
-                        subId=sub_id,
-                    )
-                    add_res = await adapter.add_amneziawg_client(inbound.remote_inbound_id, wg_spec)
-                elif isinstance(adapter, VpnUIPanelAdapter) and protocol.lower() == "openvpn":
-                    ovpn_spec = OpenVPNClientSpec(
-                        id=client_uuid,
-                        username=client_email.split("@")[0],
-                        email=client_email,
-                        totalGB=product.traffic_bytes,
-                        expiryTime=expiry_ms,
-                        enable=True,
-                        subId=sub_id,
-                    )
-                    add_res = await adapter.add_openvpn_client(inbound.remote_inbound_id, ovpn_spec)
-                else:
-                    add_res = await adapter.add_client(inbound.remote_inbound_id, spec)
-                logger.info(f"Panel response for adding client: {add_res}")
+                try:
+                    from app.integrations.vpn_ui.adapter import VpnUIPanelAdapter
+                    from app.integrations.vpn_ui.schemas import WireGuardClientSpec, OpenVPNClientSpec
+                    if isinstance(adapter, VpnUIPanelAdapter) and protocol.lower() == "wireguard":
+                        wg_spec = WireGuardClientSpec(
+                            id=client_uuid,
+                            email=client_email,
+                            totalGB=product.traffic_bytes,
+                            expiryTime=expiry_ms,
+                            enable=True,
+                            tgId=int(user.telegram_id) if user.telegram_id else 0,
+                            subId=sub_id,
+                        )
+                        add_res = await adapter.add_wireguard_client(inbound.remote_inbound_id, wg_spec)
+                    elif isinstance(adapter, VpnUIPanelAdapter) and protocol.lower() in ("amneziawg", "awg"):
+                        wg_spec = WireGuardClientSpec(
+                            id=client_uuid,
+                            email=client_email,
+                            totalGB=product.traffic_bytes,
+                            expiryTime=expiry_ms,
+                            enable=True,
+                            tgId=int(user.telegram_id) if user.telegram_id else 0,
+                            subId=sub_id,
+                        )
+                        add_res = await adapter.add_amneziawg_client(inbound.remote_inbound_id, wg_spec)
+                    elif isinstance(adapter, VpnUIPanelAdapter) and protocol.lower() == "openvpn":
+                        ovpn_spec = OpenVPNClientSpec(
+                            id=client_uuid,
+                            username=client_email.split("@")[0],
+                            email=client_email,
+                            totalGB=product.traffic_bytes,
+                            expiryTime=expiry_ms,
+                            enable=True,
+                            subId=sub_id,
+                        )
+                        add_res = await adapter.add_openvpn_client(inbound.remote_inbound_id, ovpn_spec)
+                    else:
+                        add_res = await adapter.add_client(inbound.remote_inbound_id, spec)
+                    logger.info(f"Panel response for adding client: {add_res}")
+                finally:
+                    await self._close_adapter(adapter)
 
                 subscription = Subscription(
                     id=uuid.uuid4(),
@@ -465,12 +504,14 @@ class SubscriptionService:
             subId=sub_id,
         )
 
+        adapter = self._get_panel_adapter(panel)
         try:
-            adapter = self._get_panel_adapter(panel)
             await adapter.add_client(inbound.remote_inbound_id, spec)
         except Exception as exc:
             logger.error(f"Failed to add trial client to remote 3x-ui ({exc})")
             raise VPNPrivateError(f"خطا در ایجاد اکانت تست روی پنل سرور: {exc}") from exc
+        finally:
+            await self._close_adapter(adapter)
 
         subscription = Subscription(
             id=uuid.uuid4(),
@@ -489,6 +530,7 @@ class SubscriptionService:
             status=SubscriptionStatus.ACTIVE,
         )
         self.session.add(subscription)
+        await self.allocator.increment_capacity(server.id, inbound.id)
         await self.session.flush()
         return subscription
 
@@ -528,10 +570,13 @@ class SubscriptionService:
 
         adapter = self._get_panel_adapter(panel)
 
-        # Unify traffic extension: add package volume to current quota
-        add_bytes = product.traffic_bytes or int(product.traffic_gb * (1024**3))
-        base_quota = max(sub.traffic_limit_bytes or 0, sub.traffic_used_bytes or 0)
-        new_limit_bytes = base_quota + add_bytes
+        # Preserve unlimited quota (0) if either the renewal product or existing subscription is unlimited
+        if product.traffic_bytes == 0 or sub.traffic_limit_bytes == 0:
+            new_limit_bytes = 0
+        else:
+            add_bytes = product.traffic_bytes or int(product.traffic_gb * (1024**3))
+            base_quota = max(sub.traffic_limit_bytes or 0, sub.traffic_used_bytes or 0)
+            new_limit_bytes = base_quota + add_bytes
 
         try:
             # Update client on panel with extended traffic & expiry
@@ -539,7 +584,7 @@ class SubscriptionService:
                 id=sub.client_uuid,
                 email=sub.client_email,
                 flow="xtls-rprx-vision" if sub.protocol.lower() == "vless" else "",
-                limitIp=inbound.max_clients or 2,
+                limitIp=2,
                 totalGB=new_limit_bytes,
                 expiryTime=new_expiry_ms,
                 enable=True,
@@ -549,6 +594,8 @@ class SubscriptionService:
         except Exception as exc:
             logger.error(f"Panel update failed during renewal of subscription {sub.id}: {exc}")
             raise VPNPrivateError(f"خطا در به‌روزرسانی پنل هنگام تمدید: {exc}") from exc
+        finally:
+            await self._close_adapter(adapter)
 
         # Update local subscription
         sub.expires_at = new_expiry
@@ -572,105 +619,107 @@ class SubscriptionService:
         inbound = await self.session.get(Inbound, sub.inbound_id)
 
         adapter = self._get_panel_adapter(panel) if panel else None
-        
-        server_host = server.subscription_host if server else "sub.vpnprivate.com"
-        sub_port = server.subscription_port if server else 443
-        use_ssl = (sub_port in (443, 8443)) or (panel and "https" in (panel.base_url or ""))
+        try:
+            server_host = server.subscription_host if server else "sub.vpnprivate.com"
+            sub_port = server.subscription_port if server else 443
+            use_ssl = (sub_port in (443, 8443)) or (panel and "https" in (panel.base_url or ""))
 
-        sub_url = ""
-        if adapter:
-            sub_url = await adapter.get_subscription_url(
-                server_host=server_host,
-                sub_port=sub_port,
-                sub_id=sub.subscription_token,
-                use_ssl=use_ssl,
-            )
-        else:
-            proto_prefix = "https" if use_ssl else "http"
-            port_part = f":{sub_port}" if sub_port not in (80, 443) else ""
-            sub_url = f"{proto_prefix}://{server_host}{port_part}/sub/{sub.subscription_token}"
-
-        inbound_stream = {}
-        if inbound and inbound.stream_settings:
-            try:
-                inbound_stream = json.loads(inbound.stream_settings)
-            except Exception:
-                pass
-
-        loc_code = server.location_code if server else "ALL"
-        config_prefix = await SettingsService.get_effective_config_title_prefix(self.session)
-        inbound_dict = {
-            "port": inbound.port if inbound else 443,
-            "remark": f"{config_prefix}-{loc_code}",
-            "stream_settings": inbound_stream,
-            "settings": inbound_stream,
-            "protocol": inbound.protocol if inbound else sub.protocol,
-        }
-        client_dict = {
-            "id": sub.client_uuid,
-            "email": sub.client_email,
-            "username": (sub.client_email or "user").split("@")[0],
-            "remark": f"{config_prefix}-{loc_code}",
-            "flow": "xtls-rprx-vision" if sub.protocol == "vless" else "",
-        }
-
-        proto_lower = (sub.protocol or "vless").strip().lower()
-
-        # Ensure adapter supports WireGuard/AWG/OpenVPN URL and config generation
-        from app.integrations.vpn_ui.adapter import VpnUIPanelAdapter
-        active_adapter = adapter
-        if active_adapter is None:
-            if proto_lower in ("wireguard", "amneziawg", "openvpn"):
-                active_adapter = VpnUIPanelAdapter(client=None)
+            sub_url = ""
+            if adapter:
+                sub_url = await adapter.get_subscription_url(
+                    server_host=server_host,
+                    sub_port=sub_port,
+                    sub_id=sub.subscription_token,
+                    use_ssl=use_ssl,
+                )
             else:
-                active_adapter = ThreeXUIPanelAdapter(client=None)
-        elif proto_lower in ("wireguard", "amneziawg", "openvpn") and not isinstance(active_adapter, VpnUIPanelAdapter):
-            client = getattr(adapter, "client", None)
-            active_adapter = VpnUIPanelAdapter(client=client)
+                proto_prefix = "https" if use_ssl else "http"
+                port_part = f":{sub_port}" if sub_port not in (80, 443) else ""
+                sub_url = f"{proto_prefix}://{server_host}{port_part}/sub/{sub.subscription_token}"
 
-        direct_link = ""
-        if active_adapter:
-            direct_link = active_adapter.generate_client_url(
-                protocol=sub.protocol,
-                inbound_data=inbound_dict,
-                client_data=client_dict,
-                server_host=server_host,
-            )
+            inbound_stream = {}
+            if inbound and inbound.stream_settings:
+                try:
+                    inbound_stream = json.loads(inbound.stream_settings)
+                except Exception:
+                    pass
 
-        raw_config = None
-        if proto_lower in ("wireguard", "amneziawg", "openvpn") and active_adapter:
-            if proto_lower == "wireguard":
-                raw_config = active_adapter.generate_wireguard_conf(
+            loc_code = server.location_code if server else "ALL"
+            config_prefix = await SettingsService.get_effective_config_title_prefix(self.session)
+            inbound_dict = {
+                "port": inbound.port if inbound else 443,
+                "remark": f"{config_prefix}-{loc_code}",
+                "stream_settings": inbound_stream,
+                "settings": inbound_stream,
+                "protocol": inbound.protocol if inbound else sub.protocol,
+            }
+            client_dict = {
+                "id": sub.client_uuid,
+                "email": sub.client_email,
+                "username": (sub.client_email or "user").split("@")[0],
+                "remark": f"{config_prefix}-{loc_code}",
+                "flow": "xtls-rprx-vision" if sub.protocol == "vless" else "",
+            }
+
+            proto_lower = (sub.protocol or "vless").strip().lower()
+
+            # Ensure adapter supports WireGuard/AWG/OpenVPN URL and config generation
+            from app.integrations.vpn_ui.adapter import VpnUIPanelAdapter
+            active_adapter = adapter
+            if active_adapter is None:
+                if proto_lower in ("wireguard", "amneziawg", "openvpn"):
+                    active_adapter = VpnUIPanelAdapter(client=None)
+                else:
+                    active_adapter = ThreeXUIPanelAdapter(client=None)
+            elif proto_lower in ("wireguard", "amneziawg", "openvpn") and not isinstance(active_adapter, VpnUIPanelAdapter):
+                client = getattr(adapter, "client", None)
+                active_adapter = VpnUIPanelAdapter(client=client)
+
+            direct_link = ""
+            if active_adapter:
+                direct_link = active_adapter.generate_client_url(
+                    protocol=sub.protocol,
                     inbound_data=inbound_dict,
                     client_data=client_dict,
                     server_host=server_host,
                 )
-            elif proto_lower in ("amneziawg", "awg"):
-                raw_config = active_adapter.generate_awg_conf(
-                    inbound_data=inbound_dict,
-                    client_data=client_dict,
-                    server_host=server_host,
-                )
-            elif proto_lower == "openvpn":
-                raw_config = active_adapter.generate_openvpn_conf(
-                    inbound_data=inbound_dict,
-                    client_data=client_dict,
-                    server_host=server_host,
-                )
 
-        is_unlimited = (sub.traffic_limit_bytes == 0)
-        loc_name = "تمام لوکیشن‌های مجاز پلن (چندسروره)" if is_unlimited else (server.location_name if server else "آلمان")
-        flag = "🌐" if is_unlimited else (server.flag_emoji if server else "🇩🇪")
+            raw_config = None
+            if proto_lower in ("wireguard", "amneziawg", "openvpn") and active_adapter:
+                if proto_lower == "wireguard":
+                    raw_config = active_adapter.generate_wireguard_conf(
+                        inbound_data=inbound_dict,
+                        client_data=client_dict,
+                        server_host=server_host,
+                    )
+                elif proto_lower in ("amneziawg", "awg"):
+                    raw_config = active_adapter.generate_awg_conf(
+                        inbound_data=inbound_dict,
+                        client_data=client_dict,
+                        server_host=server_host,
+                    )
+                elif proto_lower == "openvpn":
+                    raw_config = active_adapter.generate_openvpn_conf(
+                        inbound_data=inbound_dict,
+                        client_data=client_dict,
+                        server_host=server_host,
+                    )
 
-        res = {
-            "subscription_url": sub_url,
-            "direct_link": direct_link,
-            "location": loc_name,
-            "flag": flag,
-            "protocol": sub.protocol.upper(),
-            "remark": f"{config_prefix}-{loc_code}",
-        }
-        if raw_config is not None:
-            res["raw_config"] = raw_config
+            is_unlimited = (sub.traffic_limit_bytes == 0)
+            loc_name = "تمام لوکیشن‌های مجاز پلن (چندسروره)" if is_unlimited else (server.location_name if server else "آلمان")
+            flag = "🌐" if is_unlimited else (server.flag_emoji if server else "🇩🇪")
 
-        return res
+            res = {
+                "subscription_url": sub_url,
+                "direct_link": direct_link,
+                "location": loc_name,
+                "flag": flag,
+                "protocol": sub.protocol.upper(),
+                "remark": f"{config_prefix}-{loc_code}",
+            }
+            if raw_config is not None:
+                res["raw_config"] = raw_config
+
+            return res
+        finally:
+            await self._close_adapter(adapter)
