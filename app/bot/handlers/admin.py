@@ -4257,15 +4257,20 @@ async def show_admin_user_detail(callback: CallbackQuery, state: FSMContext, db_
             )
         text += "\n"
 
-    text += "جهت انجام عملیات، یکی از دکمه‌های زیر را انتخاب کنید یا مبلغی برای شارژ/کسر تایپ فرمایید:"
+    if is_super_admin(db_user):
+        text += "جهت انجام عملیات، یکی از دکمه‌های زیر را انتخاب کنید یا مبلغی برای شارژ/کسر تایپ فرمایید:"
+    else:
+        text += "جهت انجام عملیات، یکی از دکمه‌های زیر را انتخاب کنید:"
 
     reseller_btn_text = "👤 تبدیل به کاربر عادی" if target_user.role == UserRole.RESELLER else "💼 ارتقا به نماینده (Reseller)"
     ban_btn_text = "🟢 رفع مسدودیت (Unban)" if target_user.is_banned else "🚫 مسدود کردن (Ban)"
 
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [
+    kb_rows = []
+    if is_super_admin(db_user):
+        kb_rows.append([
             InlineKeyboardButton(text="💳 شارژ / کسر موجودی کیف پول", callback_data=f"admin_user_charge:{target_user.id}"),
-        ],
+        ])
+    kb_rows.extend([
         [
             InlineKeyboardButton(text=reseller_btn_text, callback_data=f"admin_toggle_reseller:{target_user.id}"),
             InlineKeyboardButton(text=ban_btn_text, callback_data=f"admin_toggle_ban:{target_user.id}"),
@@ -4278,6 +4283,7 @@ async def show_admin_user_detail(callback: CallbackQuery, state: FSMContext, db_
             InlineKeyboardButton(text="⚙️ بازگشت به داشبورد", callback_data="admin_refresh_dashboard"),
         ],
     ])
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
     try:
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
