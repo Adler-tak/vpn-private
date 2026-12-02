@@ -2,7 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Request, Depends
+from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -253,6 +253,44 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down VPN Private API Service...")
 
 
+_WEB_BASE_CACHE: dict = {"value": None, "ts": 0.0}
+
+
+def set_cached_web_base_path(path: str) -> None:
+    """Update the in-memory Web Base Path cache immediately after a DB edit."""
+    import time
+    cleaned = (path or "").strip().strip("/")
+    _WEB_BASE_CACHE["value"] = f"/{cleaned}" if cleaned else ""
+    _WEB_BASE_CACHE["ts"] = time.monotonic()
+
+
+async def get_live_web_base_path(db: AsyncSession | None = None) -> str:
+    """Return normalized Web Base Path from DB (5s TTL cache), falling back to settings."""
+    import time
+    from sqlalchemy import select
+    from app.database.models.setting import SystemSetting
+
+    now = time.monotonic()
+    if _WEB_BASE_CACHE["value"] is not None and (now - _WEB_BASE_CACHE["ts"]) < 5.0:
+        return _WEB_BASE_CACHE["value"]
+
+    raw_val = settings.WEB_BASE_PATH or ""
+    if db is not None:
+        try:
+            res = await db.execute(select(SystemSetting.value).where(SystemSetting.key == "web_base_path"))
+            db_val = res.scalar_one_or_none()
+            if db_val is not None:
+                raw_val = str(db_val)
+        except Exception:
+            pass
+
+    cleaned = raw_val.strip().strip("/")
+    normalized = f"/{cleaned}" if cleaned else ""
+    _WEB_BASE_CACHE["value"] = normalized
+    _WEB_BASE_CACHE["ts"] = now
+    return normalized
+
+
 def create_app() -> FastAPI:
     is_prod = (getattr(settings, "ENVIRONMENT", "").lower() == "production") and not getattr(settings, "DEBUG", False)
     docs_url = None if is_prod else "/docs"
@@ -293,15 +331,20 @@ def create_app() -> FastAPI:
     app.include_router(windscribe.router, prefix=f"{settings.API_V1_STR}/admin/windscribe", tags=["Windscribe Admin"])
     app.include_router(webapp.router, prefix=f"{settings.API_V1_STR}/webapp", tags=["Telegram Mini App"])
 
-    @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
-    @app.api_route("/admin", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
-    @app.api_route("/dashboard", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
-    @app.api_route("/static/admin.html", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
-    async def serve_admin_panel():
+    async def _render_admin_panel() -> HTMLResponse:
         admin_html = Path(__file__).resolve().parent.parent / "static" / "admin.html"
         if admin_html.exists():
             return HTMLResponse(content=admin_html.read_text(encoding="utf-8"))
         return HTMLResponse("<h1>Web Admin Panel Loading...</h1>")
+
+    @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
+    @app.api_route("/admin", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
+    @app.api_route("/dashboard", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
+    @app.api_route("/static/admin.html", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
+    async def serve_default_admin_routes(db: AsyncSession = Depends(get_db)):
+        if await get_live_web_base_path(db):
+            raise HTTPException(status_code=404, detail="Not Found")
+        return await _render_admin_panel()
 
     @app.api_route("/app", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
     @app.api_route("/webapp", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
@@ -321,8 +364,33 @@ def create_app() -> FastAPI:
         admin_user: User = Depends(get_current_admin),
         db: AsyncSession = Depends(get_db),
     ):
+        if await get_live_web_base_path(db):
+            raise HTTPException(status_code=404, detail="Not Found")
         from app.api.routes.admin import setup_admin_2fa
         return await setup_admin_2fa(regenerate=True, admin=admin_user, db=db)
+
+    @app.api_route("/{custom_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def serve_dynamic_web_base_path(
+        custom_path: str,
+        request: Request,
+        db: AsyncSession = Depends(get_db),
+    ):
+        base = await get_live_web_base_path(db)
+        if not base:
+            raise HTTPException(status_code=404, detail="Not Found")
+        req_path = "/" + custom_path.strip("/")
+        if req_path == base:
+            return await _render_admin_panel()
+        if req_path == f"{base}/2fa/setup" and request.method == "GET":
+            from fastapi.security import HTTPAuthorizationCredentials
+            auth_val = request.headers.get("authorization", "")
+            creds = None
+            if auth_val.lower().startswith("bearer "):
+                creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=auth_val[7:].strip())
+            admin_user = await get_current_admin(request=request, auth_header=creds, db=db)
+            from app.api.routes.admin import setup_admin_2fa
+            return await setup_admin_2fa(regenerate=True, admin=admin_user, db=db)
+        raise HTTPException(status_code=404, detail="Not Found")
 
     return app
 

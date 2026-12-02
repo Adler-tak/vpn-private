@@ -170,6 +170,15 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     SERVER_HOST: str = "http://localhost:8000"
     WEBAPP_URL: Optional[str] = None
+    WEB_BASE_PATH: str = ""
+
+    @field_validator("WEB_BASE_PATH", mode="before")
+    @classmethod
+    def normalize_web_base_path(cls, v: Any) -> str:
+        if not v:
+            return ""
+        cleaned = str(v).strip().strip("/")
+        return f"/{cleaned}" if cleaned else ""
 
     # Telegram Bot
     BOT_TOKEN: str = "YOUR_TELEGRAM_BOT_TOKEN_HERE"

@@ -8151,3 +8151,59 @@ async def set_balancer_provider_endpoint(
 
 
 
+
+
+class WebBasePathRequest(BaseModel):
+    web_base_path: str = ""
+
+
+_RESERVED_WEB_PATHS = frozenset({
+    "app", "webapp", "mini-app", "static", "api", "sub",
+    "health", "docs", "openapi.json", "redoc", "admin", "dashboard",
+})
+
+
+@router.get("/security/web-base-path")
+async def get_web_base_path(
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return the current live Web Base Path (super admin only)."""
+    _require_super_admin(admin)
+    from app.api.main import get_live_web_base_path
+    current = await get_live_web_base_path(db)
+    return {"web_base_path": current}
+
+
+@router.put("/security/web-base-path")
+async def update_web_base_path(
+    body: WebBasePathRequest,
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update the Web Base Path in DB and refresh the live routing cache (super admin only)."""
+    _require_super_admin(admin)
+    import re
+    from app.api.main import set_cached_web_base_path
+    from app.database.models.setting import SystemSetting
+
+    raw = (body.web_base_path or "").strip().strip("/")
+    if raw:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*", raw):
+            raise HTTPException(status_code=400, detail="مسیر نامعتبر است؛ فقط حروف انگلیسی، اعداد، - و _ مجاز هستند.")
+        first_segment = raw.split("/", 1)[0].lower()
+        if first_segment in _RESERVED_WEB_PATHS:
+            raise HTTPException(status_code=400, detail=f"مسیر '{raw}' با مسیرهای سیستمی تداخل دارد.")
+        normalized = f"/{raw}"
+    else:
+        normalized = ""
+
+    existing = (await db.execute(select(SystemSetting).where(SystemSetting.key == "web_base_path"))).scalar_one_or_none()
+    if existing:
+        existing.value = normalized
+        existing.category = "security"
+    else:
+        db.add(SystemSetting(key="web_base_path", value=normalized, category="security"))
+    await db.commit()
+    set_cached_web_base_path(normalized)
+    return {"success": True, "web_base_path": normalized}

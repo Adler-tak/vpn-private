@@ -1718,6 +1718,36 @@
             </button>
           </div>
 
+          <!-- Live Web Base Path (3x-ui style) -->
+          <div class="p-6 rounded-2xl glass-card space-y-4 border border-cyan-500/20 bg-slate-900/60 shadow-xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 flex items-center justify-center text-xl shadow-sm">
+                  <i class="bi bi-link-45deg"></i>
+                </div>
+                <div>
+                  <h3 class="text-sm font-bold text-white">مسیر مخفی وب‌پنل (Web Base Path)</h3>
+                  <span class="text-[11px] text-slate-400">تغییر زنده آدرس ورود پنل (بدون نیاز به ری‌استارت)؛ با فعال‌سازی، مسیرهای پیش‌فرض 404 می‌شوند.</span>
+                </div>
+              </div>
+              <button type="button" onclick="loadWebBasePath()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 transition">
+                <i class="bi bi-arrow-clockwise ml-1"></i>بارگذاری مسیر فعلی
+              </button>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+              <input type="text" id="cfg-web-base-path" dir="ltr" placeholder="/mySecretPath99 (خالی = پیش‌فرض /admin)" class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950/80 border border-slate-700 text-white font-mono text-xs focus:outline-none focus:border-cyan-500">
+              <button type="button" onclick="generateRandomWebBasePath()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-medium border border-cyan-500/30 transition">
+                <i class="bi bi-shuffle ml-1"></i>مسیر رندوم
+              </button>
+              <button type="button" id="btn-save-web-base-path" onclick="saveWebBasePath(false)" class="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold shadow-lg shadow-cyan-500/20 transition">
+                <i class="bi bi-check2-circle ml-1"></i>ذخیره و اعمال زنده
+              </button>
+              <button type="button" id="btn-reset-web-base-path" onclick="saveWebBasePath(true)" class="px-4 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-medium border border-rose-500/30 transition">
+                بازگشت به پیش‌فرض
+              </button>
+            </div>
+          </div>
+
           <!-- Web Admin Panel Security & 2FA Management -->
           <div class="p-6 rounded-2xl glass-card space-y-5 border border-purple-500/20 bg-slate-900/60 shadow-xl">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
@@ -13062,6 +13092,57 @@ ${filename}
       }
     }
 
+    async function loadWebBasePath() {
+      try {
+        const res = await apiFetch('/security/web-base-path');
+        const el = document.getElementById('cfg-web-base-path');
+        if (el && res && typeof res.web_base_path === 'string') {
+          el.value = res.web_base_path;
+        }
+      } catch (e) {
+        console.error('loadWebBasePath failed', e);
+      }
+    }
+
+    function generateRandomWebBasePath() {
+      const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      let out = '/';
+      const arr = new Uint32Array(12);
+      window.crypto.getRandomValues(arr);
+      for (let i = 0; i < 12; i++) out += chars[arr[i] % chars.length];
+      const el = document.getElementById('cfg-web-base-path');
+      if (el) el.value = out;
+    }
+
+    let _savingWebBasePath = false;
+    async function saveWebBasePath(resetDefault) {
+      if (_savingWebBasePath) return;
+      _savingWebBasePath = true;
+      const saveBtn = document.getElementById('btn-save-web-base-path');
+      const resetBtn = document.getElementById('btn-reset-web-base-path');
+      if (saveBtn) saveBtn.disabled = true;
+      if (resetBtn) resetBtn.disabled = true;
+      const el = document.getElementById('cfg-web-base-path');
+      const val = resetDefault ? '' : (el ? el.value.trim() : '');
+      try {
+        const res = await apiFetch('/security/web-base-path', {
+          method: 'PUT',
+          body: JSON.stringify({ web_base_path: val })
+        });
+        if (res && res.success) {
+          const target = res.web_base_path || '/admin';
+          if (el) el.value = res.web_base_path || '';
+          alert('مسیر وب‌پنل با موفقیت به ' + target + ' تغییر کرد. در حال انتقال...');
+          window.location.href = target;
+        }
+      } catch (e) {
+        alert('خطا در ذخیره مسیر: ' + (e.message || e));
+      } finally {
+        _savingWebBasePath = false;
+        if (saveBtn) saveBtn.disabled = false;
+        if (resetBtn) resetBtn.disabled = false;
+      }
+    }
   </script>
 </body>
 </html>

@@ -259,3 +259,28 @@ def test_openvpn_blocks_prefixed_dangerous_directives_and_wg_blocks_newlines():
             server_public_key="B" * 43 + "=",
             endpoint="1.2.3.4:51820",
         )
+
+
+def test_web_base_path_routing(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.core.config import settings
+    from app.api.main import create_app, set_cached_web_base_path
+
+    monkeypatch.setattr(settings, "WEB_BASE_PATH", "secretPanel99")
+    set_cached_web_base_path("secretPanel99")
+    app_custom = create_app()
+    client = TestClient(app_custom)
+
+    assert client.get("/admin").status_code == 404
+    assert client.get("/").status_code == 404
+    assert client.get("/dashboard").status_code == 404
+    assert client.get("/secretPanel99").status_code == 200
+    assert client.get("/secretPanel99/").status_code == 200
+
+    # Live switch without recreating the app
+    set_cached_web_base_path("livePath42")
+    assert client.get("/secretPanel99").status_code == 404
+    assert client.get("/livePath42").status_code == 200
+
+    # Reset cache
+    set_cached_web_base_path("")

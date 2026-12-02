@@ -480,6 +480,103 @@ if [ $# -gt 0 ]; then
     esac
 fi
 
+manage_web_base_path() {
+    echo -e "\n${CYAN}${BOLD}=== Manage Web Base Path ===${NC}"
+    local env_file="$INSTALL_DIR/.env"
+    local current_path=""
+    if [ -f "$env_file" ]; then
+        current_path=$(grep -E '^WEB_BASE_PATH=' "$env_file" | head -n1 | cut -d'=' -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]')
+    fi
+    if [ -z "$current_path" ]; then
+        echo -e "Current Web Base Path: ${YELLOW}(default: /admin, /, /dashboard)${NC}"
+    else
+        echo -e "Current Web Base Path: ${GREEN}${current_path}${NC}"
+    fi
+    echo ""
+    echo -e "  ${GREEN}1)${NC} Set Custom Web Base Path"
+    echo -e "  ${GREEN}2)${NC} Generate Random Secure Path"
+    echo -e "  ${YELLOW}3)${NC} Reset to Default (/admin)"
+    echo -e "  ${WHITE}0)${NC} Back"
+    echo ""
+    prompt_read "Select option [0-3]: " wp_choice
+
+    local new_path=""
+    case "$wp_choice" in
+        1)
+            prompt_read "Enter new path (e.g. mySecret99, letters/digits/-/_ only): " raw_path
+            raw_path=$(echo "$raw_path" | sed 's#^/*##; s#/*$##')
+            if [ -z "$raw_path" ] || ! echo "$raw_path" | grep -qE '^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$'; then
+                echo -e "${RED}[ERROR] Invalid path. Use only letters, numbers, '-' or '_'.${NC}"
+                sleep 2
+                return
+            fi
+            case "${raw_path%%/*}" in
+                app|webapp|mini-app|static|api|sub|health|docs|openapi.json|redoc|admin|dashboard)
+                    echo -e "${RED}[ERROR] '$raw_path' conflicts with a reserved system route. Choose another path.${NC}"
+                    sleep 2
+                    return
+                    ;;
+            esac
+            new_path="/$raw_path"
+            ;;
+        2)
+            local rand_str
+            rand_str=$(openssl rand -base64 16 2>/dev/null | tr -dc 'a-zA-Z0-9' | head -c 12)
+            if [ -z "$rand_str" ]; then
+                rand_str=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | head -c 12)
+            fi
+            new_path="/$rand_str"
+            ;;
+        3)
+            new_path=""
+            ;;
+        0)
+            return
+            ;;
+        *)
+            echo -e "${RED}Invalid option.${NC}"
+            sleep 1
+            return
+            ;;
+    esac
+
+    if [ ! -f "$env_file" ]; then
+        touch "$env_file"
+    fi
+    local tmp_env
+    tmp_env=$(mktemp)
+    grep -vE '^WEB_BASE_PATH=' "$env_file" > "$tmp_env" || true
+    echo "WEB_BASE_PATH=$new_path" >> "$tmp_env"
+    cat "$tmp_env" > "$env_file"
+    rm -f "$tmp_env"
+
+    if [ -z "$new_path" ]; then
+        echo -e "${GREEN}[OK] Web Base Path reset to default (/admin).${NC}"
+    else
+        echo -e "${GREEN}[OK] Web Base Path updated to: ${BOLD}${new_path}${NC}"
+    fi
+    echo -e "${YELLOW}Syncing DB and reloading vpn-api...${NC}"
+    (cd "$INSTALL_DIR" && $DC exec -T vpn-api python -c "
+import asyncio, sys
+from sqlalchemy import select
+from app.database.session import AsyncSessionLocal
+from app.database.models.setting import SystemSetting
+val = sys.argv[1]
+async def main():
+    async with AsyncSessionLocal() as db:
+        row = (await db.execute(select(SystemSetting).where(SystemSetting.key == 'web_base_path'))).scalar_one_or_none()
+        if row:
+            row.value = val
+            row.category = 'security'
+        else:
+            db.add(SystemSetting(key='web_base_path', value=val, category='security'))
+        await db.commit()
+asyncio.run(main())
+" "$new_path" 2>/dev/null || true)
+    (cd "$INSTALL_DIR" && $DC up -d --force-recreate vpn-api)
+    sleep 2
+}
+
 # Main CLI Loop
 while true; do
     show_banner
@@ -495,11 +592,12 @@ while true; do
     echo -e "  ${GREEN}9)${NC} Clean Database Initialization / Core Sync (No Demo Data)"
     echo -e "  ${GREEN}10)${NC} Edit Settings (.env)"
     echo -e "  ${GREEN}11)${NC} Reset Web Admin Credentials & Unblock IPs"
-    echo -e "  ${RED}12)${NC} Uninstall VPN Private (Complete Cleanup)"
+    echo -e "  ${GREEN}12)${NC} Manage Web Base Path (Security URL)"
+    echo -e "  ${RED}13)${NC} Uninstall VPN Private (Complete Cleanup)"
     echo -e "  ${WHITE}0)${NC} Exit"
     echo ""
 
-    prompt_read "Enter your choice [0-12]: " choice
+    prompt_read "Enter your choice [0-13]: " choice
     case "$choice" in
         1) view_status ;;
         2) restart_services ;;
@@ -512,7 +610,8 @@ while true; do
         9) reset_db ;;
         10) edit_settings ;;
         11) reset_admin_credentials ;;
-        12|u|U) uninstall_platform ;;
+        12) manage_web_base_path ;;
+        13|u|U) uninstall_platform ;;
         0)
             echo -e "\n${CYAN}Exiting VPN Private CLI. Goodbye!${NC}\n"
             exit 0
