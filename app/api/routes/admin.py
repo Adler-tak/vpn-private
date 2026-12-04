@@ -1626,7 +1626,6 @@ async def get_financial_analytics(
     """Aggregate revenue, 14-day daily sales chart data, and product breakdown."""
     now = datetime.now(timezone.utc)
     today_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
-    month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
     fourteen_days_ago = today_start - timedelta(days=13)
 
     approved_statuses = [PaymentStatus.PAID, "PAID", "APPROVED"]
@@ -1639,31 +1638,14 @@ async def get_financial_analytics(
     ).scalar() or 0
     total_revenue_toman = total_rev_irr // 10
 
-    # 2. Today's revenue
-    today_rev_irr = (
+    # 2-3. Today and last 30 days, with the same Iran-time windows as the chart filter
+    paid = (
         await db.execute(
-            select(func.sum(Payment.amount_irr)).where(
-                and_(
-                    Payment.status.in_(approved_statuses),
-                    Payment.created_at >= today_start,
-                )
-            )
+            select(Payment.amount_irr, Payment.created_at).where(Payment.status.in_(approved_statuses))
         )
-    ).scalar() or 0
-    today_revenue_toman = today_rev_irr // 10
-
-    # 3. This month's revenue
-    month_rev_irr = (
-        await db.execute(
-            select(func.sum(Payment.amount_irr)).where(
-                and_(
-                    Payment.status.in_(approved_statuses),
-                    Payment.created_at >= month_start,
-                )
-            )
-        )
-    ).scalar() or 0
-    month_revenue_toman = month_rev_irr // 10
+    ).all()
+    today_revenue_toman = sum(r["amount_toman"] for r in bucket_sales("today", paid))
+    month_revenue_toman = sum(r["amount_toman"] for r in bucket_sales("month", paid))
 
     # 4. Last 14 days daily sales
     daily_map = {}
@@ -1718,11 +1700,6 @@ async def get_financial_analytics(
 
     range_sales = None
     if range_key in RANGES:
-        paid = (
-            await db.execute(
-                select(Payment.amount_irr, Payment.created_at).where(Payment.status.in_(approved_statuses))
-            )
-        ).all()
         range_sales = bucket_sales(range_key, paid)
 
     return {

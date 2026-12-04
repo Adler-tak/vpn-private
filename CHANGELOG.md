@@ -3,6 +3,7 @@
 ## v3.12 (unreleased) - admin panel redesign
 
 ### Added
+- Fix: "today" and "last 30 days" sales figures use the same Iran-time windows as the chart filter.
 - Sales chart range filter: today, yesterday, last week, last month, all time (Iran time).
 - Panel configs table: attached inbounds show as one chip plus a "+N" popover.
 - Configs page: "All panel configs" tab lists every client on every active panel, including ones created outside this system (read-only, no credentials; `GET /api/v1/admin/subscriptions/panel-clients`).
