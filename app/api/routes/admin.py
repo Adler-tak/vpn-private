@@ -65,6 +65,7 @@ from app.core.totp import (
 )
 
 from app.integrations.factory import get_panel_adapter, get_panel_client
+from app.integrations.xui.inventory import base_email, collect_clients
 from app.integrations.xui.client import ThreeXUIClient
 from app.integrations.xui.adapter import ThreeXUIPanelAdapter
 from app.integrations.xui.schemas import ClientSpec
@@ -3411,6 +3412,52 @@ async def sync_subscriptions_traffic(
     except Exception as e:
         logger.error(f"Error syncing traffic manually: {e}")
         raise HTTPException(status_code=500, detail=f"خطا در همگام‌سازی ترافیک: {str(e)}")
+
+
+@router.get("/subscriptions/panel-clients")
+async def list_panel_clients(
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Live, read-only list of every client on every active panel, including ones made outside this system."""
+    panels = (await db.execute(select(Panel).where(Panel.is_active == True))).scalars().all()
+    known = {
+        (str(panel_id), base_email(email))
+        for panel_id, email in (await db.execute(select(Subscription.panel_id, Subscription.client_email))).all()
+        if email
+    }
+
+    async def fetch(panel):
+        client = ThreeXUIClient(
+            base_url=panel.base_url,
+            username=panel.username,
+            password=panel.password,
+            api_token=panel.api_token,
+            login_secret=panel.login_secret,
+            timeout=8.0,
+        )
+        try:
+            rows = collect_clients(await client.get_inbounds())
+            online = set(await client.get_online_clients())
+        except Exception as exc:
+            logger.warning(f"Could not read clients of panel {panel.name}: {type(exc).__name__}")
+            return [], {"panel": panel.name}
+        finally:
+            await client.close()
+        for row in rows:
+            row["panel"] = panel.name
+            row["online"] = row["email"] in online
+            row["managed"] = (str(panel.id), base_email(row["email"])) in known
+        return rows, None
+
+    results = await asyncio.gather(*(fetch(p) for p in panels))
+    items = [row for rows, _ in results for row in rows]
+    return {
+        "total": len(items),
+        "panels": [p.name for p in panels],
+        "failed_panels": [err["panel"] for _, err in results if err],
+        "items": items,
+    }
 
 
 @router.get("/subscriptions/online-clients")
