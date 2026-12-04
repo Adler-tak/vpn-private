@@ -17,10 +17,13 @@ def _configure_sqlite_pragmas(dbapi_connection, _connection_record):
     """Apply SQLite concurrency and integrity PRAGMAs on every new connection."""
     cursor = dbapi_connection.cursor()
     try:
-        cursor.execute("PRAGMA journal_mode=WAL")
+        # NOTE: WAL is intentionally NOT used. vpn-api and vpn-bot share one bind-mounted
+        # SQLite file but each container keeps its own -wal/-shm files, so WAL hides
+        # writes of one container from the other.
+        cursor.execute("PRAGMA journal_mode=DELETE")
         cursor.execute("PRAGMA busy_timeout=30000")
         cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA synchronous=FULL")
     finally:
         cursor.close()
 
