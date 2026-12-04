@@ -65,6 +65,7 @@ from app.core.totp import (
 )
 
 from app.integrations.factory import get_panel_adapter, get_panel_client
+from app.services.sales_range import RANGES, bucket_sales
 from app.integrations.xui.inventory import base_email, collect_clients
 from app.integrations.xui.client import ThreeXUIClient
 from app.integrations.xui.adapter import ThreeXUIPanelAdapter
@@ -1618,6 +1619,7 @@ async def get_system_hardware_stats(
 
 @router.get("/analytics/finance")
 async def get_financial_analytics(
+    range_key: Optional[str] = Query(None, alias="range", description="today|yesterday|week|month|all"),
     admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1714,7 +1716,18 @@ async def get_financial_analytics(
         for row in prod_rows
     ]
 
+    range_sales = None
+    if range_key in RANGES:
+        paid = (
+            await db.execute(
+                select(Payment.amount_irr, Payment.created_at).where(Payment.status.in_(approved_statuses))
+            )
+        ).all()
+        range_sales = bucket_sales(range_key, paid)
+
     return {
+        "range": range_key if range_sales is not None else None,
+        "range_sales": range_sales,
         "total_revenue_toman": total_revenue_toman,
         "today_revenue_toman": today_revenue_toman,
         "month_revenue_toman": month_revenue_toman,

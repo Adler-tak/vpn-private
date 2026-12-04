@@ -3,6 +3,8 @@
 ## v3.12 (unreleased) - admin panel redesign
 
 ### Added
+- Sales chart range filter: today, yesterday, last week, last month, all time (Iran time).
+- Panel configs table: attached inbounds show as one chip plus a "+N" popover.
 - Configs page: "All panel configs" tab lists every client on every active panel, including ones created outside this system (read-only, no credentials; `GET /api/v1/admin/subscriptions/panel-clients`).
 - EN / فارسی language switch (login screen and header), saved in the browser. English uses LTR with the sidebar on the left.
 - `app/static/admin_theme.css`: Figma design tokens and restyled sidebar, header, cards, tables, buttons, forms, modals and mobile navigation.

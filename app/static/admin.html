@@ -1018,7 +1018,7 @@
               <div>
                 <h3 class="text-sm font-bold text-white flex items-center gap-2">
                   <i class="bi bi-bar-chart-line text-indigo-400"></i>
-                  <span>تحلیل و روند فروش روزانه (۱۴ روز اخیر)</span>
+                  <span>تحلیل و روند فروش</span>
                 </h3>
                 <p class="text-xs text-slate-400 mt-1">نمودار تحلیلی درآمد و فروش تحقق‌یافته سیستم</p>
               </div>
@@ -1036,6 +1036,16 @@
                   <span id="chart-stat-total" class="font-bold text-purple-400 font-mono">۰ تومان</span>
                 </div>
               </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div id="sales-range-bar" class="range-bar">
+                <button type="button" data-range="today" onclick="setSalesRange('today')">امروز</button>
+                <button type="button" data-range="yesterday" onclick="setSalesRange('yesterday')">دیروز</button>
+                <button type="button" data-range="week" onclick="setSalesRange('week')">هفته گذشته</button>
+                <button type="button" data-range="month" onclick="setSalesRange('month')" aria-pressed="true">ماه گذشته</button>
+                <button type="button" data-range="all" onclick="setSalesRange('all')">کل زمان</button>
+              </div>
+              <div class="text-xs"><span class="text-slate-400">فروش این بازه: </span><span id="chart-stat-range" class="font-bold text-emerald-400 font-mono">۰ تومان</span></div>
             </div>
             <div class="w-full relative" style="height: 240px;">
               <canvas id="salesChart"></canvas>
@@ -6948,6 +6958,53 @@
       }
     }
 
+    // like 3x-ui: first inbound as a chip, the rest behind a "+N" popover
+    function closeInboundPopover() {
+      document.getElementById('inbound-popover')?.remove();
+    }
+    document.addEventListener('click', closeInboundPopover);
+    document.addEventListener('scroll', e => { if (e.target.id !== 'inbound-popover') closeInboundPopover(); }, true);
+
+    function inboundChip(name) {
+      const chip = document.createElement('span');
+      chip.className = 'inbound-chip';
+      chip.dir = 'auto';
+      chip.textContent = name;
+      return chip;
+    }
+
+    function inboundChips(td, names) {
+      const wrap = document.createElement('div');
+      wrap.className = 'inbound-chips';
+      if (names.length) wrap.appendChild(inboundChip(names[0]));
+      if (names.length > 1) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'inbound-more';
+        more.dir = 'ltr';
+        more.textContent = `+${names.length - 1}`;
+        more.onclick = e => {
+          e.stopPropagation();
+          const wasOpen = document.getElementById('inbound-popover')?.owner === more;
+          closeInboundPopover();
+          if (wasOpen) return;
+          const pop = document.createElement('div');
+          pop.id = 'inbound-popover';
+          pop.owner = more;
+          pop.setAttribute('data-no-i18n', '');
+          pop.onclick = ev => ev.stopPropagation();
+          names.slice(1).forEach(name => pop.appendChild(inboundChip(name)));
+          document.body.appendChild(pop);
+          const at = more.getBoundingClientRect();
+          const below = at.bottom + 6;
+          pop.style.top = `${below + pop.offsetHeight > innerHeight ? Math.max(8, at.top - pop.offsetHeight - 6) : below}px`;
+          pop.style.left = `${Math.max(8, Math.min(at.left, innerWidth - pop.offsetWidth - 8))}px`;
+        };
+        wrap.appendChild(more);
+      }
+      td.appendChild(wrap);
+    }
+
     function renderPanelClients(page) {
       panelClientsPage = page;
       const query = document.getElementById('panel-clients-search').value.trim().toLowerCase();
@@ -6980,7 +7037,7 @@
         else if (c.expiry_ms < 0) expiry = 'شروع پس از اولین اتصال';
         cell('نام کلاینت', c.email || '—', true);
         cell('پنل', c.panel, true);
-        cell('اینباند', c.inbounds.join(', '), true);
+        inboundChips(cell('اینباند', '', true), c.inbounds);
         cell('پروتکل', c.protocol, true);
         cell('مصرف ترافیک', `${gb(c.used_bytes)} / ${c.limit_bytes > 0 ? gb(c.limit_bytes) : '∞'} GB`, true).dir = 'ltr';
         cell('وضعیت', !c.enabled ? 'غیرفعال' : (c.online ? 'آنلاین' : 'فعال'));
@@ -9602,9 +9659,19 @@
     // --- 2. Financial Analytics & Chart.js ---
     let salesChartInstance = null;
 
+    let salesRange = 'month';
+
+    function setSalesRange(range) {
+      salesRange = range;
+      document.querySelectorAll('#sales-range-bar button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.range === range)));
+      loadFinancialAnalytics();
+    }
+
     async function loadFinancialAnalytics() {
       try {
-        const data = await apiFetch('/analytics/finance');
+        const range = salesRange;
+        const data = await apiFetch(`/analytics/finance?range=${range}`);
+        if (range !== salesRange) return;
         if (!data) return;
 
         const todaySales = data.today_revenue_toman ?? data.today_sales ?? data.today_sales_toman ?? 0;
@@ -9624,7 +9691,10 @@
         const canvas = document.getElementById('salesChart');
         if (!canvas || typeof Chart === 'undefined') return;
 
-        const daily = data.daily_sales || data.daily_chart || data.items || data.daily || [];
+        const daily = data.range_sales || data.daily_sales || [];
+        const rangeTotal = daily.reduce((sum, d) => sum + (d.amount_toman || 0), 0);
+        const rangeEl = document.getElementById('chart-stat-range');
+        if (rangeEl) rangeEl.innerText = `${formatNumber(rangeTotal)} تومان`;
         const labels = daily.map(d => d.date || d.day || d.label || '');
         const values = daily.map(d => d.amount_toman ?? d.amount ?? d.sales ?? d.total ?? 0);
 
@@ -9645,7 +9715,7 @@
           data: {
             labels: labels,
             datasets: [{
-              label: 'فروش روزانه (تومان)',
+              label: 'فروش (تومان)',
               data: values,
               borderColor: '#6366f1',
               borderWidth: 2.5,
