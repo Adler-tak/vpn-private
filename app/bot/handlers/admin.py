@@ -97,19 +97,19 @@ async def open_admin_panel(message: Message, db_user: User, db_session: AsyncSes
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="💰 فیش‌های منتظر تایید", callback_data="admin_view_pending_pays"),
+            InlineKeyboardButton(text="💰 مالی و تایید فیش‌ها", callback_data="admin_view_pending_pays"),
             InlineKeyboardButton(text=ticket_btn_text, callback_data="admin_view_tickets:open:0"),
         ],
         [
-            InlineKeyboardButton(text="🖥 سرورها و پنل‌ها", callback_data="admin_view_panels"),
-            InlineKeyboardButton(text="📦 مدیریت پلن‌ها", callback_data="admin_manage_plans"),
+            InlineKeyboardButton(text="🖥 سرورها و نودها", callback_data="admin_view_panels"),
+            InlineKeyboardButton(text="📦 پلن‌ها و تعرفه‌ها", callback_data="admin_manage_plans"),
         ],
         [
             InlineKeyboardButton(text="🌍 مدیریت لوکیشن‌ها", callback_data="admin_manage_locations"),
             InlineKeyboardButton(text="🛠 مدیریت اشتراک‌ها", callback_data="admin_manage_subs"),
         ],
         [
-            InlineKeyboardButton(text="👥 لیست کامل کاربران و سرویس‌ها", callback_data="admin_view_all_users:0"),
+            InlineKeyboardButton(text="👥 مدیریت کاربران", callback_data="admin_view_all_users:0"),
             InlineKeyboardButton(text="🔍 جستجو و شارژ کاربر", callback_data="admin_prompt_wallet_charge"),
         ],
         [
@@ -117,15 +117,15 @@ async def open_admin_panel(message: Message, db_user: User, db_session: AsyncSes
             InlineKeyboardButton(text="💳 تنظیمات روش‌های پرداخت", callback_data="admin_manage_payments"),
         ],
         [
-            InlineKeyboardButton(text="⚙️ تنظیمات ربات و امکانات", callback_data="admin_bot_settings"),
+            InlineKeyboardButton(text="⚙️ تنظیمات ربات و سیستم", callback_data="admin_bot_settings"),
             InlineKeyboardButton(text="🎁 مدیریت اکانت تست", callback_data="admin_manage_trial"),
         ],
         [
             InlineKeyboardButton(text="🎟 کدهای تخفیف", callback_data="admin_manage_coupons"),
-            InlineKeyboardButton(text="📢 پیام همگانی هدفمند", callback_data="admin_prompt_broadcast"),
+            InlineKeyboardButton(text="📢 ارسال پیام همگانی", callback_data="admin_prompt_broadcast"),
         ],
         [
-            InlineKeyboardButton(text="💾 دریافت فایل بکاپ دیتابیس", callback_data="admin_download_db_backup"),
+            InlineKeyboardButton(text="💾 بکاپ فوری", callback_data="admin_download_db_backup"),
             InlineKeyboardButton(text="🔄 بازخوانی آمار", callback_data="admin_refresh_dashboard"),
         ],
     ])
@@ -157,19 +157,19 @@ async def refresh_admin_dashboard(callback: CallbackQuery, db_user: User, db_ses
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="💰 فیش‌های منتظر تایید", callback_data="admin_view_pending_pays"),
+            InlineKeyboardButton(text="💰 مالی و تایید فیش‌ها", callback_data="admin_view_pending_pays"),
             InlineKeyboardButton(text=ticket_btn_text, callback_data="admin_view_tickets:open:0"),
         ],
         [
-            InlineKeyboardButton(text="🖥 سرورها و پنل‌ها", callback_data="admin_view_panels"),
-            InlineKeyboardButton(text="📦 مدیریت پلن‌ها", callback_data="admin_manage_plans"),
+            InlineKeyboardButton(text="🖥 سرورها و نودها", callback_data="admin_view_panels"),
+            InlineKeyboardButton(text="📦 پلن‌ها و تعرفه‌ها", callback_data="admin_manage_plans"),
         ],
         [
             InlineKeyboardButton(text="🌍 مدیریت لوکیشن‌ها", callback_data="admin_manage_locations"),
             InlineKeyboardButton(text="🛠 مدیریت اشتراک‌ها", callback_data="admin_manage_subs"),
         ],
         [
-            InlineKeyboardButton(text="👥 لیست کامل کاربران و سرویس‌ها", callback_data="admin_view_all_users:0"),
+            InlineKeyboardButton(text="👥 مدیریت کاربران", callback_data="admin_view_all_users:0"),
             InlineKeyboardButton(text="🔍 جستجو و شارژ کاربر", callback_data="admin_prompt_wallet_charge"),
         ],
         [
@@ -177,15 +177,15 @@ async def refresh_admin_dashboard(callback: CallbackQuery, db_user: User, db_ses
             InlineKeyboardButton(text="💳 تنظیمات روش‌های پرداخت", callback_data="admin_manage_payments"),
         ],
         [
-            InlineKeyboardButton(text="⚙️ تنظیمات ربات و امکانات", callback_data="admin_bot_settings"),
+            InlineKeyboardButton(text="⚙️ تنظیمات ربات و سیستم", callback_data="admin_bot_settings"),
             InlineKeyboardButton(text="🎁 مدیریت اکانت تست", callback_data="admin_manage_trial"),
         ],
         [
             InlineKeyboardButton(text="🎟 کدهای تخفیف", callback_data="admin_manage_coupons"),
-            InlineKeyboardButton(text="📢 پیام همگانی هدفمند", callback_data="admin_prompt_broadcast"),
+            InlineKeyboardButton(text="📢 ارسال پیام همگانی", callback_data="admin_prompt_broadcast"),
         ],
         [
-            InlineKeyboardButton(text="💾 دریافت فایل بکاپ دیتابیس", callback_data="admin_download_db_backup"),
+            InlineKeyboardButton(text="💾 بکاپ فوری", callback_data="admin_download_db_backup"),
             InlineKeyboardButton(text="🔄 بازخوانی آمار", callback_data="admin_refresh_dashboard"),
         ],
     ])

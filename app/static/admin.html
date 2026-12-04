@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VPN Private - پنل مدیریت تحت وب</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preconnect" href="https://cdn.jsdelivr.net">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
+  <title>VPN Private - پنل مدیریت تحت وب</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%9B%A1%EF%B8%8F%3C/text%3E%3C/svg%3E">
+  <!-- All assets are self-hosted: the panel must work where public CDNs are blocked. -->
+  <!-- Files live in app/static/vendor. -->
+  
+  <link rel="stylesheet" href="/static/vendor/fonts.css">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-icons.min.css">
+  <script src="/static/vendor/tailwind.js"></script>
+  <script src="/static/vendor/chart.umd.js" defer></script>
   <style>
     :root {
       --bg-dark: #050811;
@@ -111,7 +111,7 @@
     }
     .pulse-glow { animation: pulseGlow 2.5s infinite ease-in-out; }
 
-    @media (max-width: 767px) {
+    @media (max-width: 1023px) {
       #admin-sidebar.sidebar-closed {
         transform: translateX(100%) !important;
         display: none !important;
@@ -348,7 +348,7 @@
     .mobile-nav-btn.active i {
       transform: translateY(-1px);
     }
-    @media (max-width: 767px) {
+    @media (max-width: 1023px) {
       .glass-card {
         border-radius: 0.75rem !important;
       }
@@ -467,7 +467,7 @@
       }
     }
   </style>
-</head>
+<!--ADMIN_UI--></head>
 <body class="bg-[#0b1120] text-slate-100 h-screen overflow-hidden antialiased selection:bg-indigo-500 selection:text-white">
 
   <!-- ======================================================== -->
@@ -560,13 +560,13 @@
   <!-- ======================================================== -->
   <!-- 2. MAIN ADMIN APP VIEW (Visible when authenticated)      -->
   <!-- ======================================================== -->
-  <div id="app-view" class="hidden fixed inset-0 w-full h-full flex flex-col md:flex-row overflow-hidden">
+  <div id="app-view" class="hidden fixed inset-0 w-full h-full flex flex-col lg:flex-row overflow-hidden">
 
     <!-- Mobile Sidebar Backdrop -->
-    <div id="mobile-sidebar-backdrop" onclick="toggleMobileSidebar()" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-40 transition-opacity md:hidden"></div>
+    <div id="mobile-sidebar-backdrop" onclick="toggleMobileSidebar()" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-40 transition-opacity lg:hidden"></div>
 
     <!-- SIDEBAR -->
-    <aside id="admin-sidebar" class="sidebar-closed fixed inset-y-0 right-0 z-50 w-72 md:w-64 h-full max-h-screen bg-slate-900/95 md:bg-slate-900/90 border-l border-slate-800/80 flex flex-col justify-between flex-shrink-0 select-none transform translate-x-full md:translate-x-0 transition-transform duration-300 ease-in-out md:static shadow-2xl md:shadow-none backdrop-blur-xl overflow-y-auto custom-scroll">
+    <aside id="admin-sidebar" class="sidebar-closed fixed inset-y-0 right-0 z-50 w-72 lg:w-64 h-full max-h-screen bg-slate-900/95 lg:bg-slate-900/90 border-l border-slate-800/80 flex flex-col justify-between flex-shrink-0 select-none transform translate-x-full lg:translate-x-0 transition-transform duration-300 ease-in-out lg:static shadow-2xl lg:shadow-none backdrop-blur-xl overflow-y-auto custom-scroll">
       <div class="flex-1 overflow-y-auto custom-scroll min-h-0">
         <!-- Brand Header -->
         <div class="p-5 flex items-center justify-between border-b border-slate-800/80">
@@ -577,7 +577,7 @@
             <div>
               <div class="font-black text-sm tracking-tight text-white flex items-center gap-1.5">
                 <span>VPN Private</span>
-                <span class="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono">v3.11</span>
+                <span class="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono">v3.12</span>
               </div>
               <div class="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -585,7 +585,7 @@
               </div>
             </div>
           </div>
-          <button onclick="toggleMobileSidebar()" class="md:hidden w-8 h-8 rounded-xl bg-slate-800/80 text-slate-400 hover:text-white flex items-center justify-center text-sm border border-slate-700/80 transition" title="بستن منو">
+          <button onclick="toggleMobileSidebar()" class="lg:hidden w-8 h-8 rounded-xl bg-slate-800/80 text-slate-400 hover:text-white flex items-center justify-center text-sm border border-slate-700/80 transition" title="بستن منو">
             <i class="bi bi-x-lg"></i>
           </button>
         </div>
@@ -731,7 +731,7 @@
             <button onclick="setTab('settings')" id="nav-settings" class="nav-item w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all duration-200 text-slate-400 hover:text-white hover:bg-slate-800/60 font-medium">
               <div class="flex items-center gap-3">
                 <i class="bi bi-gear text-base"></i>
-                <span>تنظیمات و پیام همگانی</span>
+                <span>تنظیمات</span>
               </div>
             </button>
 
@@ -781,7 +781,7 @@
       <header class="h-14 sm:h-16 border-b border-slate-800/80 bg-slate-900/75 backdrop-blur-xl px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 flex-shrink-0 z-20">
         <!-- Right side (Title & Brand indicator) -->
         <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-          <button id="mobile-menu-btn" onclick="toggleMobileSidebar()" class="md:hidden w-9 h-9 rounded-xl bg-slate-800/90 border border-slate-700 text-indigo-400 hover:text-white flex items-center justify-center text-lg transition active:scale-95 shadow-sm flex-shrink-0" title="منو">
+          <button id="mobile-menu-btn" onclick="toggleMobileSidebar()" class="lg:hidden w-9 h-9 rounded-xl bg-slate-800/90 border border-slate-700 text-indigo-400 hover:text-white flex items-center justify-center text-lg transition active:scale-95 shadow-sm flex-shrink-0" title="منو">
             <i id="mobile-menu-icon" class="bi bi-list"></i>
           </button>
           
@@ -810,7 +810,7 @@
           <div class="flex items-center gap-1.5" title="میزان مصرف حافظه رم سرور">
             <i class="bi bi-memory text-purple-400"></i>
             <span class="text-slate-400 font-medium">RAM:</span>
-            <span id="vps-ram-val" class="font-mono font-bold text-slate-200">- / - GB</span>
+            <span dir="ltr" id="vps-ram-val" class="font-mono font-bold text-slate-200">- / - GB</span>
             <div class="w-10 h-1.5 bg-slate-800 rounded-full overflow-hidden">
               <div id="vps-ram-bar" class="h-full bg-gradient-to-r from-purple-500 to-pink-500 rounded-full transition-all duration-500" style="width: 0%"></div>
             </div>
@@ -820,7 +820,7 @@
           <div class="flex items-center gap-1.5" title="میزان مصرف فضای دیسک سرور">
             <i class="bi bi-hdd-network text-emerald-400"></i>
             <span class="text-slate-400 font-medium">Disk:</span>
-            <span id="vps-disk-val" class="font-mono font-bold text-slate-200">- / - GB</span>
+            <span dir="ltr" id="vps-disk-val" class="font-mono font-bold text-slate-200">- / - GB</span>
           </div>
           <div class="h-3 w-px bg-slate-800"></div>
           <!-- UPTIME -->
@@ -874,7 +874,7 @@
       </header>
 
       <!-- Scrollable Tab Content Container -->
-      <div id="tab-container" class="flex-1 min-h-0 h-full overflow-y-scroll overflow-x-hidden custom-scroll p-3 sm:p-4 md:p-6 pb-24 md:pb-12 space-y-4 sm:space-y-6">
+      <div id="tab-container" class="flex-1 min-h-0 h-full overflow-y-scroll overflow-x-hidden custom-scroll p-3 sm:p-4 md:p-6 pb-24 lg:pb-12 space-y-4 sm:space-y-6">
 
         <!-- ============================================== -->
         <!-- TAB 1: DASHBOARD                               -->
@@ -896,11 +896,11 @@
               </div>
               <div class="flex items-center justify-between md:justify-start gap-2 bg-slate-900/80 px-3 py-1.5 rounded-xl border border-slate-800">
                 <span class="text-slate-400">RAM:</span>
-                <span id="vps-ram-val-dash" class="font-mono font-bold text-purple-400">- / - GB</span>
+                <span dir="ltr" id="vps-ram-val-dash" class="font-mono font-bold text-purple-400">- / - GB</span>
               </div>
               <div class="flex items-center justify-between md:justify-start gap-2 bg-slate-900/80 px-3 py-1.5 rounded-xl border border-slate-800">
                 <span class="text-slate-400">Disk:</span>
-                <span id="vps-disk-val-dash" class="font-mono font-bold text-emerald-400">- / - GB</span>
+                <span dir="ltr" id="vps-disk-val-dash" class="font-mono font-bold text-emerald-400">- / - GB</span>
               </div>
               <div class="flex items-center justify-between md:justify-start gap-2 bg-slate-900/80 px-3 py-1.5 rounded-xl border border-slate-800">
                 <span class="text-slate-400">Uptime:</span>
@@ -1224,6 +1224,33 @@
             </div>
             <!-- 3X-UI AntD Pagination Footer for Subscriptions -->
             <div id="subscriptions-pagination-bar" class="antd-pagination-bar"></div>
+          </div>
+
+          <!-- Every client on every connected panel (read-only, live from the panels) -->
+          <div id="panel-clients-card" class="space-y-3">
+            <div class="p-3.5 rounded-2xl glass-card flex flex-col sm:flex-row gap-2.5">
+              <input type="text" id="panel-clients-search" oninput="renderPanelClients(1)" placeholder="جستجوی نام کلاینت یا اینباند..."
+                class="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white">
+              <select id="panel-clients-panel" onchange="renderPanelClients(1)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white">
+                <option value="">همه پنل‌ها</option>
+              </select>
+              <button type="button" onclick="loadPanelClients()" class="px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white"><i class="bi bi-arrow-repeat"></i> <span>بازخوانی از پنل‌ها</span></button>
+            </div>
+            <div id="panel-clients-status" class="text-xs text-slate-400 px-1"></div>
+            <div class="rounded-2xl glass-card overflow-hidden">
+              <div class="overflow-x-auto">
+                <table class="w-full text-right text-xs">
+                  <thead>
+                    <tr class="text-slate-400 border-b border-slate-800">
+                      <th class="p-3.5">نام کلاینت</th><th class="p-3.5">پنل</th><th class="p-3.5">اینباند</th><th class="p-3.5">پروتکل</th>
+                      <th class="p-3.5">مصرف ترافیک</th><th class="p-3.5">وضعیت</th><th class="p-3.5">انقضا</th><th class="p-3.5">منبع</th>
+                    </tr>
+                  </thead>
+                  <tbody id="panel-clients-tbody" class="divide-y divide-slate-800/60"></tbody>
+                </table>
+              </div>
+              <div id="panel-clients-pager" class="antd-pagination-bar"></div>
+            </div>
           </div>
         </div>
 
@@ -3650,24 +3677,32 @@
       </div>
 
       <!-- Mobile Bottom Quick Navigation Bar (Visible < 768px) -->
-      <nav id="mobile-bottom-nav" class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-900/95 backdrop-blur-2xl border-t border-slate-800/90 px-2 pt-1.5 flex items-center justify-around shadow-[0_-8px_30px_rgba(0,0,0,0.65)]">
+      <nav id="mobile-bottom-nav" class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-900/95 backdrop-blur-2xl border-t border-slate-800/90 px-2 pt-1.5 flex items-center justify-around shadow-[0_-8px_30px_rgba(0,0,0,0.65)]">
         <button type="button" onclick="setTab('dashboard')" id="mnav-dashboard" class="mobile-nav-btn active flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
           <i class="bi bi-grid-1x2 text-base"></i>
-          <span class="text-[10px] font-bold mt-0.5">داشبورد</span>
+          <span class="text-[10px] font-bold mt-0.5">نمای کلی</span>
         </button>
-        <button type="button" onclick="setTab('payments')" id="mnav-payments" class="mobile-nav-btn relative flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
-          <i class="bi bi-receipt-cutoff text-base"></i>
-          <span class="text-[10px] font-bold mt-0.5">فیش‌ها</span>
-        </button>
-        <button type="button" onclick="setTab('subscriptions')" id="mnav-subscriptions" class="mobile-nav-btn flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
-          <i class="bi bi-shield-check text-base"></i>
-          <span class="text-[10px] font-bold mt-0.5">سرویس‌ها</span>
+        <button type="button" onclick="setTab('users')" id="mnav-users" class="mobile-nav-btn flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
+          <i class="bi bi-people text-base"></i>
+          <span class="text-[10px] font-bold mt-0.5">کاربران</span>
         </button>
         <button type="button" onclick="setTab('servers')" id="mnav-servers" class="mobile-nav-btn flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
           <i class="bi bi-hdd-network text-base"></i>
           <span class="text-[10px] font-bold mt-0.5">سرورها</span>
         </button>
-        <button type="button" onclick="toggleMobileSidebar()" id="mnav-more" class="mobile-nav-btn flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
+        <button type="button" onclick="setTab('payments')" id="mnav-payments" class="mobile-nav-btn relative flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
+          <i class="bi bi-receipt-cutoff text-base"></i>
+          <span class="text-[10px] font-bold mt-0.5">مالی</span>
+        </button>
+        <button type="button" onclick="setTab('settings')" id="mnav-settings" class="mobile-nav-btn flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
+          <i class="bi bi-gear text-base"></i>
+          <span class="text-[10px] font-bold mt-0.5">تنظیمات</span>
+        </button>
+        <button type="button" onclick="setTab('subscriptions')" id="mnav-subscriptions" class="mobile-nav-btn !hidden flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
+          <i class="bi bi-shield-check text-base"></i>
+          <span class="text-[10px] font-bold mt-0.5">سرویس‌ها</span>
+        </button>
+        <button type="button" onclick="toggleMobileSidebar()" id="mnav-more" class="mobile-nav-btn !hidden flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400">
           <i class="bi bi-list-ul text-base text-indigo-400"></i>
           <span class="text-[10px] font-bold mt-0.5">منوی کل</span>
         </button>
@@ -5769,7 +5804,7 @@
 
     // --- Tab Navigation ---
     function setTab(tabName) {
-      if (isMobileSidebarOpen && window.innerWidth < 768) {
+      if (isMobileSidebarOpen && window.innerWidth < 1024) {
         toggleMobileSidebar();
       }
       currentTab = tabName;
@@ -5820,7 +5855,7 @@
         tickets: 'تیکت‌ها و پیام‌های پشتیبانی',
         servers: 'سرورها، اینباندها و لوکیشن‌ها',
         products: 'بسته‌ها و تعرفه‌های اینترنت',
-        settings: 'تنظیمات، اکانت تست و پیام همگانی',
+        settings: 'تنظیمات',
         'audit-logs': 'لاگ کلی رویدادها و تراکنش‌های سامانه',
         'payment-gateways': 'مدیریت درگاه‌ها و روش‌های پرداخت',
         vouchers: 'مدیریت، ایمپورت و چاپ کدهای ووچر',
@@ -6891,7 +6926,85 @@
       }).join('');
     }
 
+    let cachedPanelClients = [];
+    let panelClientsPage = 1;
+
+    async function loadPanelClients() {
+      const status = document.getElementById('panel-clients-status');
+      status.textContent = 'در حال خواندن کلاینت‌ها از پنل‌ها...';
+      try {
+        const res = await apiFetch('/subscriptions/panel-clients');
+        cachedPanelClients = res.items || [];
+        const select = document.getElementById('panel-clients-panel');
+        const selected = select.value;
+        select.length = 1;
+        (res.panels || []).forEach(name => select.add(new Option(name, name)));
+        select.value = (res.panels || []).includes(selected) ? selected : '';
+        status.dataset.failed = (res.failed_panels || []).join('، ');
+        status.dataset.panels = (res.panels || []).length;
+        renderPanelClients(1);
+      } catch (e) {
+        status.textContent = e.message || 'خطا در خواندن کلاینت‌های پنل';
+      }
+    }
+
+    function renderPanelClients(page) {
+      panelClientsPage = page;
+      const query = document.getElementById('panel-clients-search').value.trim().toLowerCase();
+      const panel = document.getElementById('panel-clients-panel').value;
+      const items = cachedPanelClients.filter(c => (!panel || c.panel === panel) &&
+        (!query || `${c.email} ${c.inbounds.join(' ')}`.toLowerCase().includes(query)));
+      const pages = Math.max(1, Math.ceil(items.length / 50));
+      panelClientsPage = Math.min(page, pages);
+
+      const status = document.getElementById('panel-clients-status');
+      if (status.dataset.panels === '0') status.textContent = 'هنوز هیچ پنل فعالی اضافه نشده است.';
+      else if (status.dataset.failed) status.textContent = `تعداد کلاینت‌ها: ${items.length} — پنل‌های در دسترس نبوده: ${status.dataset.failed}`;
+      else status.textContent = `تعداد کلاینت‌ها: ${items.length}`;
+
+      const tbody = document.getElementById('panel-clients-tbody');
+      tbody.textContent = '';
+      const gb = bytes => (bytes / 1073741824).toFixed(2);
+      items.slice((panelClientsPage - 1) * 50, panelClientsPage * 50).forEach(c => {
+        const row = tbody.insertRow();
+        const cell = (label, text, raw) => {
+          const td = row.insertCell();
+          td.className = 'p-3.5';
+          td.dataset.label = label;
+          td.textContent = text;
+          if (raw) td.setAttribute('data-no-i18n', '');
+          return td;
+        };
+        let expiry = 'نامحدود';
+        if (c.expiry_ms > 0) expiry = new Date(c.expiry_ms).toLocaleDateString('fa-IR');
+        else if (c.expiry_ms < 0) expiry = 'شروع پس از اولین اتصال';
+        cell('نام کلاینت', c.email || '—', true);
+        cell('پنل', c.panel, true);
+        cell('اینباند', c.inbounds.join(', '), true);
+        cell('پروتکل', c.protocol, true);
+        cell('مصرف ترافیک', `${gb(c.used_bytes)} / ${c.limit_bytes > 0 ? gb(c.limit_bytes) : '∞'} GB`, true).dir = 'ltr';
+        cell('وضعیت', !c.enabled ? 'غیرفعال' : (c.online ? 'آنلاین' : 'فعال'));
+        cell('انقضا', expiry);
+        cell('منبع', c.managed ? 'ثبت‌شده در سامانه' : 'فقط در پنل');
+      });
+
+      const pager = document.getElementById('panel-clients-pager');
+      pager.textContent = '';
+      if (pages > 1) {
+        [['‹', panelClientsPage - 1], [`${panelClientsPage} / ${pages}`, 0], ['›', panelClientsPage + 1]].forEach(([text, target]) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'antd-page-btn';
+          b.textContent = text;
+          b.disabled = target < 1 || target > pages;
+          b.onclick = () => renderPanelClients(target);
+          pager.appendChild(b);
+        });
+      }
+    }
+
     async function loadSubscriptions() {
+      loadPanelClients();
       try {
         const res = await apiFetch('/subscriptions?limit=1000');
         cachedSubscriptions = res.items || [];
@@ -13190,7 +13303,7 @@ ${filename}
       }
     }
   </script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" integrity="sha512-CNgIRecGo7nphbeZ04Sc13ka07paqdeTu0WR1IM4kNcpmBAUSHSQX0FslNhTDadL4O5SAGapGt4FodqL8My0mA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="/static/vendor/qrcode.min.js"></script>
 </body>
 </html>
 

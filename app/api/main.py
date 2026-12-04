@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.session import get_db
@@ -301,6 +302,24 @@ def _sanitize_domain_error_message(raw_msg: str) -> str:
     return msg.strip()
 
 
+def _inline_admin_ui(admin_html: Path) -> str:
+    """Return the admin panel with its theme and FA/EN layer inlined at the marker.
+
+    Inlining keeps the assets behind the same (possibly hidden) web base path as the page.
+    """
+    html = admin_html.read_text(encoding="utf-8")
+    static_dir = admin_html.parent
+    css = (static_dir / "admin_theme.css").read_text(encoding="utf-8")
+    script = (static_dir / "admin_ui.js").read_text(encoding="utf-8")
+    dictionary = (static_dir / "admin_i18n_en.json").read_text(encoding="utf-8").replace("</", "<\\/")
+    bundle = (
+        f"<style>\n{css}</style>\n"
+        f"<script>window.ADMIN_I18N_EN = {dictionary};</script>\n"
+        f"<script>\n{script}</script>\n"
+    )
+    return html.replace("<!--ADMIN_UI-->", bundle, 1)
+
+
 def create_app() -> FastAPI:
     env_lower = str(getattr(settings, "ENVIRONMENT", "") or "").strip().lower()
     enable_docs = bool(getattr(settings, "DEBUG", False)) or env_lower in ("development", "local", "dev")
@@ -363,10 +382,17 @@ def create_app() -> FastAPI:
     app.include_router(windscribe.router, prefix=f"{settings.API_V1_STR}/admin/windscribe", tags=["Windscribe Admin"])
     app.include_router(webapp.router, prefix=f"{settings.API_V1_STR}/webapp", tags=["Telegram Mini App"])
 
+    # Third-party front-end libraries only (no app pages), so the panel works without public CDNs.
+    app.mount(
+        "/static/vendor",
+        StaticFiles(directory=Path(__file__).resolve().parent.parent / "static" / "vendor"),
+        name="vendor",
+    )
+
     async def _render_admin_panel() -> HTMLResponse:
         admin_html = Path(__file__).resolve().parent.parent / "static" / "admin.html"
         if admin_html.exists():
-            return HTMLResponse(content=admin_html.read_text(encoding="utf-8"))
+            return HTMLResponse(content=_inline_admin_ui(admin_html))
         return HTMLResponse("<h1>Web Admin Panel Loading...</h1>")
 
     @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
