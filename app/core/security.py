@@ -27,12 +27,32 @@ def generate_secret_key(length_bytes: int = 32) -> str:
 
 
 def validate_security_keys():
-    """Warn or alert if default insecure cryptographic keys are in active use."""
+    """Warn or alert if default insecure cryptographic keys are in active use, and auto-harden SECRET_KEY in production."""
     if settings.SECRET_KEY == DEFAULT_INSECURE_SECRET:
         logger.warning(
             "CRITICAL SECURITY WARNING: Default SECRET_KEY is in use! "
             "Please generate a random SECRET_KEY in your .env file immediately."
         )
+        env_name = str(getattr(settings, "ENVIRONMENT", "production") or "").strip().lower()
+        if env_name not in ("development", "dev", "test", "testing", "local"):
+            from app.core.config import get_live_env, update_env_variable
+            persisted = get_live_env("SECRET_KEY", None)
+            if (
+                isinstance(persisted, str)
+                and persisted.strip()
+                and persisted.strip() != DEFAULT_INSECURE_SECRET
+                and len(persisted.strip()) >= 32
+            ):
+                settings.SECRET_KEY = persisted.strip()
+                logger.info("Loaded persisted non-default SECRET_KEY from dynamic settings store.")
+            else:
+                new_key = secrets.token_hex(32)
+                settings.SECRET_KEY = new_key
+                try:
+                    update_env_variable("SECRET_KEY", new_key)
+                except Exception as exc:
+                    logger.warning(f"Could not persist auto-generated SECRET_KEY: {exc}")
+                logger.warning("Auto-generated a random 256-bit SECRET_KEY for production JWT signing.")
     if settings.ENCRYPTION_KEY == DEFAULT_INSECURE_FERNET:
         logger.warning(
             "CRITICAL SECURITY WARNING: Default test ENCRYPTION_KEY is in use! "
@@ -81,9 +101,10 @@ def generate_secure_uuid() -> str:
     return str(uuid.uuid4())
 
 
-def generate_sub_id(length: int = 16) -> str:
-    """Generate a high-entropy URL-safe subscription identifier."""
-    return secrets.token_hex(length // 2)
+def generate_sub_id(length: int = 32) -> str:
+    """Generate a high-entropy (>=128-bit) URL-safe hex subscription identifier."""
+    num_bytes = max(16, (max(1, length) + 1) // 2)
+    return secrets.token_hex(num_bytes)
 
 
 def hash_token(token: str) -> str:
@@ -126,13 +147,15 @@ def validate_telegram_init_data(init_data: str, bot_token: str) -> Optional[dict
         if not hmac.compare_digest(received_hash, expected_hash):
             return None
 
-        # Optional auth_date freshness check (within 48 hours)
-        auth_date = int(parsed_data.get("auth_date", 0))
-        if auth_date > 0:
-            now_ts = int(time.time())
-            if now_ts - auth_date > 86400 * 2:
-                logger.warning("Telegram initData expired (older than 48h)")
-                return None
+        # Mandatory auth_date freshness check (fail closed on missing/0, >60s future skew, or >24h age)
+        try:
+            auth_date = int(parsed_data.get("auth_date", 0))
+        except (ValueError, TypeError):
+            return None
+        now_ts = int(time.time())
+        if auth_date <= 0 or auth_date > (now_ts + 60) or (now_ts - auth_date) > 86400:
+            logger.warning("Telegram initData rejected due to missing, future, or expired auth_date")
+            return None
 
         if "user" in parsed_data and isinstance(parsed_data["user"], str):
             parsed_data["user"] = json.loads(parsed_data["user"])

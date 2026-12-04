@@ -41,6 +41,38 @@ def get_totp_code(
     return str(code_int % (10 ** digits)).zfill(digits)
 
 
+def _match_totp_step(
+    secret: str,
+    code: str,
+    window: int = 1,
+    time_step: int = 30,
+    digits: int = 6,
+) -> Optional[tuple[str, int]]:
+    """Return (secret_fingerprint, matched_step) if code is valid within tolerance window, else None."""
+    if not secret or not code:
+        return None
+    code_str = str(code).strip().replace(" ", "")
+    if len(code_str) != digits or not code_str.isdigit():
+        return None
+
+    secret_norm = secret.strip().replace(" ", "").upper().rstrip("=")
+    if not secret_norm:
+        return None
+    secret_fp = hashlib.sha256(secret_norm.encode("utf-8")).hexdigest()[:32]
+
+    now = time.time()
+    base_step = int(now // time_step)
+    for i in range(-window, window + 1):
+        step = base_step + i
+        try:
+            expected = get_totp_code(secret, timestamp=step * time_step, time_step=time_step, digits=digits)
+        except Exception:
+            return None
+        if hmac.compare_digest(code_str, expected):
+            return secret_fp, step
+    return None
+
+
 def verify_totp(
     secret: str,
     code: str,
@@ -48,20 +80,31 @@ def verify_totp(
     time_step: int = 30,
     digits: int = 6,
 ) -> bool:
-    """Verify TOTP code against secret with a tolerance window for clock skew."""
-    if not secret or not code:
+    """Verify TOTP code against secret with clock-skew window and single-use replay protection."""
+    matched = _match_totp_step(secret, code, window=window, time_step=time_step, digits=digits)
+    if not matched:
         return False
-    code_str = str(code).strip().replace(" ", "")
-    if len(code_str) != digits or not code_str.isdigit():
-        return False
+    secret_fp, step = matched
+    from app.core.cache import security_store
+    ttl = max(95, (2 * window + 1) * time_step + 5)
+    return security_store.mark_totp_used_sync(secret_fp, step, ttl=ttl)
 
-    now = time.time()
-    for i in range(-window, window + 1):
-        t = now + (i * time_step)
-        expected = get_totp_code(secret, timestamp=t, time_step=time_step, digits=digits)
-        if hmac.compare_digest(code_str, expected):
-            return True
-    return False
+
+async def verify_totp_async(
+    secret: str,
+    code: str,
+    window: int = 1,
+    time_step: int = 30,
+    digits: int = 6,
+) -> bool:
+    """Async TOTP verification enforcing atomic replay protection across Redis + memory."""
+    matched = _match_totp_step(secret, code, window=window, time_step=time_step, digits=digits)
+    if not matched:
+        return False
+    secret_fp, step = matched
+    from app.core.cache import security_store
+    ttl = max(95, (2 * window + 1) * time_step + 5)
+    return await security_store.mark_totp_used(secret_fp, step, ttl=ttl)
 
 
 def generate_otpauth_uri(

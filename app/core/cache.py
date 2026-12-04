@@ -1,14 +1,17 @@
 """Unified security cache and session store supporting Redis with in-memory TTL fallback."""
 import time
 import json
+import secrets
 import logging
 from typing import Optional, Dict, Any, Tuple, List
 
 logger = logging.getLogger(__name__)
 
+_REDIS_RETRY_COOLDOWN_SECONDS = 30.0
+
 
 class SecurityStore:
-    """Manages 2FA OTP sessions, IP rate limits, and token blacklisting.
+    """Manages 2FA OTP sessions, IP rate limits, TOTP replay defense, and token blacklisting.
     
     If Redis is available and configured, uses Redis keys with native TTL.
     Otherwise, uses thread-safe memory storage with automatic TTL expiry.
@@ -17,35 +20,49 @@ class SecurityStore:
     def __init__(self):
         self._redis = None
         self._redis_checked = False
+        self._redis_retry_after: float = 0.0
         # Memory storage fallback
         self._otp_sessions: Dict[str, Dict[str, Any]] = {}
         self._failed_attempts: Dict[str, List[float]] = {}
         self._blocked_ips: Dict[str, float] = {}
         self._blacklisted_tokens: Dict[str, float] = {}
+        self._used_totp_steps: Dict[str, float] = {}
+        self._rate_buckets: Dict[str, List[float]] = {}
         self._token_epoch: int = 0
 
     async def _get_redis(self):
-        """Lazy-load Redis client if configured."""
-        if not self._redis_checked:
-            self._redis_checked = True
-            try:
-                from app.core.config import settings
-                redis_url = getattr(settings, "REDIS_URL", None)
-                if redis_url:
-                    import redis.asyncio as aioredis
-                    client = aioredis.from_url(redis_url, encoding="utf-8", decode_responses=True)
-                    await client.ping()
-                    self._redis = client
-                    logger.info("SecurityStore connected to Redis successfully.")
-            except Exception as e:
-                logger.warning(f"SecurityStore Redis connection unavailable ({e}); using memory store.")
-                self._redis = None
+        """Lazy-load Redis client if configured, retrying after a 30s cooldown on transient failure."""
+        if self._redis is not None:
+            return self._redis
+        now = time.time()
+        if self._redis_checked and now < self._redis_retry_after:
+            return None
+        self._redis_checked = True
+        try:
+            from app.core.config import settings
+            redis_url = getattr(settings, "REDIS_URL", None)
+            if redis_url:
+                import redis.asyncio as aioredis
+                client = aioredis.from_url(redis_url, encoding="utf-8", decode_responses=True)
+                await client.ping()
+                self._redis = client
+                self._redis_retry_after = 0.0
+                logger.info("SecurityStore connected to Redis successfully.")
+            else:
+                self._redis_retry_after = now + _REDIS_RETRY_COOLDOWN_SECONDS
+        except Exception as e:
+            logger.warning(f"SecurityStore Redis connection unavailable ({e}); using memory store (retry in 30s).")
+            self._redis = None
+            self._redis_retry_after = now + _REDIS_RETRY_COOLDOWN_SECONDS
         return self._redis
 
     # -------------------------------------------------------------
     # 2FA OTP Sessions
     # -------------------------------------------------------------
     async def set_otp_session(self, session_token: str, data: Dict[str, Any], ttl_seconds: int = 120):
+        now = time.time()
+        ttl_seconds = max(1, int(ttl_seconds))
+        data["expires_at"] = now + ttl_seconds
         r = await self._get_redis()
         if r:
             try:
@@ -53,8 +70,6 @@ class SecurityStore:
                 return
             except Exception as e:
                 logger.warning(f"Redis set_otp_session failed: {e}")
-        now = time.time()
-        data["expires_at"] = now + ttl_seconds
         self._otp_sessions[session_token] = data
 
     async def get_otp_session(self, session_token: str) -> Optional[Dict[str, Any]]:
@@ -153,6 +168,7 @@ class SecurityStore:
         """Synchronously clear all in-memory rate limits, failed attempts, and blocked IPs."""
         self._blocked_ips.clear()
         self._failed_attempts.clear()
+        self._rate_buckets.clear()
 
     async def clear_all_blocks_async(self):
         """Asynchronously clear all rate limits and blocked IPs from Redis and memory."""
@@ -164,8 +180,74 @@ class SecurityStore:
                     await r.delete(key)
                 async for key in r.scan_iter("fail_ip:*"):
                     await r.delete(key)
+                async for key in r.scan_iter("rl:*"):
+                    await r.delete(key)
             except Exception as e:
                 logger.warning(f"Redis clear_all_blocks_async failed: {e}")
+
+    # -------------------------------------------------------------
+    # TOTP Replay Protection & General Sliding-Window Rate Limiting
+    # -------------------------------------------------------------
+    def mark_totp_used_sync(self, secret_fp: str, step: int, ttl: int = 95) -> bool:
+        """Synchronously record (secret_fp, step) in memory. Returns False if already replayed."""
+        now = time.time()
+        if len(self._used_totp_steps) > 500:
+            self._used_totp_steps = {k: exp for k, exp in self._used_totp_steps.items() if exp > now}
+        key = f"{secret_fp}:{step}"
+        exp = self._used_totp_steps.get(key)
+        if exp is not None and now < exp:
+            return False
+        self._used_totp_steps[key] = now + max(1, int(ttl))
+        return True
+
+    async def mark_totp_used(self, secret_fp: str, step: int, ttl: int = 95) -> bool:
+        """Atomically record (secret_fp, step) in Redis SET NX EX and memory. Returns False if already used."""
+        ttl_int = max(1, int(ttl))
+        r = await self._get_redis()
+        if r:
+            try:
+                was_set = await r.set(f"totp_used:{secret_fp}:{step}", "1", nx=True, ex=ttl_int)
+                if not was_set:
+                    return False
+            except Exception as e:
+                logger.warning(f"Redis mark_totp_used failed ({e}); enforcing memory replay check.")
+        return self.mark_totp_used_sync(secret_fp, step, ttl_int)
+
+    async def check_rate_limit(self, bucket: str, limit: int, window_sec: int) -> bool:
+        """Sliding-window rate limiter. Returns True when allowed, False when throttled."""
+        now = time.time()
+        win = max(1, int(window_sec))
+        lim = max(1, int(limit))
+        cutoff = now - win
+
+        r = await self._get_redis()
+        if r:
+            try:
+                key = f"rl:{bucket}"
+                await r.zremrangebyscore(key, "-inf", cutoff)
+                current_count = await r.zcard(key)
+                if current_count >= lim:
+                    return False
+                member = f"{now:.6f}:{secrets.token_hex(4)}"
+                await r.zadd(key, {member: now})
+                await r.expire(key, win + 1)
+                return True
+            except Exception as e:
+                logger.warning(f"Redis check_rate_limit failed ({e}); using memory bucket.")
+
+        recent = [t for t in self._rate_buckets.get(bucket, []) if t > cutoff]
+        if len(recent) >= lim:
+            self._rate_buckets[bucket] = recent
+            return False
+        recent.append(now)
+        self._rate_buckets[bucket] = recent
+        if len(self._rate_buckets) > 2000:
+            self._rate_buckets = {
+                k: [t for t in v if (now - t) < win]
+                for k, v in self._rate_buckets.items()
+                if v and (now - v[-1]) < win
+            }
+        return True
 
     @property
     def failed_attempts(self) -> Dict[str, List[float]]:

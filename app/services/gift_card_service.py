@@ -137,7 +137,7 @@ class GiftCardService:
         cand = normalize_voucher_code(raw_clean)
         stmt = (
             select(Voucher)
-            .where((Voucher.code == cand) | (Voucher.code == raw_clean.upper()))
+            .where(((Voucher.code == cand) | (Voucher.code == raw_clean.upper())) & (Voucher.batch_id == "telegram_gift"))
             .options(selectinload(Voucher.product))
         )
         voucher = (await db.execute(stmt)).scalars().first()

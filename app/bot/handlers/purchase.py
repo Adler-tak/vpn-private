@@ -1,6 +1,7 @@
 """Customer purchase and payment workflows."""
 import io
 import html
+import time
 import uuid
 import logging
 import qrcode
@@ -33,6 +34,14 @@ from app.bot.notifications import notify_all_admins
 logger = logging.getLogger(__name__)
 
 router = Router()
+
+_PRE_INVOICE_ALERT_COOLDOWN_SEC = 60.0
+_pre_invoice_alert_ts: dict[int, float] = {}
+
+
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards so location prefixes match literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def generate_qr_buffer(content: str) -> io.BytesIO:
@@ -268,14 +277,16 @@ async def proceed_to_order_confirmation(
     if not is_unlimited and location_code and location_code.upper() != "ALL":
         target = location_code.upper()
         base_target = target.split("-")[0]
+        escaped_target = _escape_like(target)
+        escaped_base = _escape_like(base_target)
         srv_res = await db_session.execute(
             select(Server).where(
                 and_(
                     Server.is_active.is_(True),
                     or_(
                         Server.location_code == target,
-                        Server.location_code.like(f"{target}-%"),
-                        Server.location_code.like(f"{base_target}-%"),
+                        Server.location_code.like(f"{escaped_target}-%", escape="\\"),
+                        Server.location_code.like(f"{escaped_base}-%", escape="\\"),
                         Server.location_code == base_target,
                     ),
                 )
@@ -332,12 +343,21 @@ async def proceed_to_order_confirmation(
         f"🔖 <b>شناسه سفارش:</b> <code>{order.id}</code>\n\n"
         f"⏳ کاربر به مرحله انتخاب روش پرداخت و ارسال فیش منتقل شد."
     )
-    for admin_tg_id in settings.ADMIN_TELEGRAM_IDS:
-        try:
-            bot = target_msg.bot
-            await bot.send_message(chat_id=admin_tg_id, text=admin_order_alert, parse_mode="HTML")
-        except Exception as e_adm:
-            logger.warning(f"Failed to alert admin {admin_tg_id} of new order: {e_adm}")
+    now_mono = time.monotonic()
+    user_alert_key = int(db_user.telegram_id or 0)
+    last_alert_ts = _pre_invoice_alert_ts.get(user_alert_key)
+    if last_alert_ts is None or (now_mono - last_alert_ts) >= _PRE_INVOICE_ALERT_COOLDOWN_SEC:
+        if len(_pre_invoice_alert_ts) > 2000:
+            cutoff = now_mono - _PRE_INVOICE_ALERT_COOLDOWN_SEC
+            for k in [k for k, ts in _pre_invoice_alert_ts.items() if ts < cutoff]:
+                _pre_invoice_alert_ts.pop(k, None)
+        _pre_invoice_alert_ts[user_alert_key] = now_mono
+        for admin_tg_id in settings.ADMIN_TELEGRAM_IDS:
+            try:
+                bot = target_msg.bot
+                await bot.send_message(chat_id=admin_tg_id, text=admin_order_alert, parse_mode="HTML")
+            except Exception as e_adm:
+                logger.warning(f"Failed to alert admin {admin_tg_id} of new order: {e_adm}")
 
     c2c_info = ""
     if getattr(settings, "CARD_TO_CARD_ENABLED", False):

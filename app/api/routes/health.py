@@ -20,6 +20,4 @@ async def health_check(db: AsyncSession = Depends(get_db)):
     return {
         "status": "healthy" if db_healthy else "degraded",
         "database": "connected" if db_healthy else "disconnected",
-        "version": "1.0.0",
-        "target_3xui": "v3.11",
     }

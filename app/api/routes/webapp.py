@@ -166,13 +166,13 @@ async def get_webapp_user_data(
         if target_sub:
             token_matched = True
 
+    # SECURITY: unauthenticated lookup by raw sub_id is disabled (metadata leak / IDOR).
+    # Callers must present valid Telegram initData or a subscription token.
     if not auth_user and not target_sub and sub_id:
-        try:
-            s_uuid = uuid.UUID(sub_id)
-            sub_res = await db.execute(select(Subscription).where(Subscription.id == s_uuid))
-            target_sub = sub_res.scalars().first()
-        except Exception:
-            pass
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="احراز هویت تلگرام یا توکن اشتراک الزامی است.",
+        )
 
     if not auth_user and target_sub:
         owner = await db.get(User, target_sub.user_id)
@@ -331,7 +331,10 @@ async def webapp_renew_subscription(
     except ValueError:
         raise HTTPException(status_code=400, detail="شناسه اشتراک یا پکیج نامعتبر است.")
 
-    sub = await db.get(Subscription, sub_uuid)
+    # Lock the row so concurrent renewals cannot double-debit for a single extension
+    sub = (
+        await db.execute(select(Subscription).where(Subscription.id == sub_uuid).with_for_update())
+    ).scalars().first()
     if not sub:
         raise HTTPException(status_code=404, detail="اشتراک مورد نظر یافت نشد.")
 
@@ -445,7 +448,8 @@ async def webapp_renew_subscription(
                 enable=True,
                 subId=sub_token,
             )
-            await adapter.update_client(remote_inb, sub_client_uuid, spec)
+            if not await adapter.update_client(remote_inb, sub_client_uuid, spec):
+                raise RuntimeError("panel rejected client update")
             logger.info(f"MiniApp Renew: Successfully synced client {sub_client_email} to panel {panel.name}")
     except Exception as exc:
         logger.error(f"MiniApp Renew: Panel sync failed for sub {sub_uuid}: {exc}")

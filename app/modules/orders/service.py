@@ -4,7 +4,8 @@ import logging
 import uuid
 import secrets
 from typing import Optional, Tuple
-from sqlalchemy import select, update, and_
+from sqlalchemy import select, update, and_, exists
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models.order import Order
 from app.database.models.product import Product
@@ -101,7 +102,14 @@ class OrderService:
                             select(Order.id).where(
                                 Order.user_id == user_id,
                                 Order.coupon_id == candidate.id,
-                                Order.status.in_([OrderStatus.PAID, OrderStatus.ACTIVE, "PAID", "ACTIVE", "COMPLETED"]),
+                                Order.status.in_([
+                                    OrderStatus.PAID,
+                                    OrderStatus.ACTIVE,
+                                    OrderStatus.COMPLETED,
+                                    "PAID",
+                                    "ACTIVE",
+                                    "COMPLETED",
+                                ]),
                             )
                         )
                     ).scalar_one_or_none()
@@ -157,7 +165,17 @@ class OrderService:
         """Re-validate and atomically increment coupon usage upon payment settlement."""
         if not order.coupon_id:
             return
-        coupon = await self.session.get(Coupon, order.coupon_id)
+
+        # Lock User row first to serialize concurrent coupon redemptions by the same user
+        await self.session.execute(
+            select(User.id).where(User.id == order.user_id).with_for_update()
+        )
+
+        coupon = (
+            await self.session.execute(
+                select(Coupon).where(Coupon.id == order.coupon_id).with_for_update()
+            )
+        ).scalar_one_or_none()
         if not coupon or not coupon.is_active:
             raise VPNPrivateError("کد تخفیف اعمال‌شده روی این سفارش دیگر معتبر یا فعال نیست.")
         if coupon.valid_until:
@@ -173,7 +191,14 @@ class OrderService:
                     Order.user_id == order.user_id,
                     Order.coupon_id == order.coupon_id,
                     Order.id != order.id,
-                    Order.status.in_([OrderStatus.PAID, OrderStatus.ACTIVE, "PAID", "ACTIVE", "COMPLETED"]),
+                    Order.status.in_([
+                        OrderStatus.PAID,
+                        OrderStatus.ACTIVE,
+                        OrderStatus.COMPLETED,
+                        "PAID",
+                        "ACTIVE",
+                        "COMPLETED",
+                    ]),
                 )
             )
         ).scalar_one_or_none()
@@ -449,8 +474,12 @@ class OrderService:
         reference_id: Optional[str] = None,
         admin_notes: Optional[str] = None,
         gateway_verified: bool = False,
+        final_reference_id: Optional[str] = None,
     ) -> Optional[Subscription]:
         """Called upon manual Card-to-Card verification or Gateway verification callback."""
+        effective_ref_raw = final_reference_id if final_reference_id is not None else reference_id
+        effective_ref = str(effective_ref_raw).strip() if effective_ref_raw else None
+
         # Row-level lock to prevent concurrent double-credit / double-provisioning
         payment_res = await self.session.execute(
             select(Payment).where(Payment.id == payment_id).with_for_update()
@@ -461,13 +490,17 @@ class OrderService:
 
         if payment.status == PaymentStatus.PAID:
             logger.warning(f"Payment {payment_id} already marked PAID. Checking subscription status.")
+            payment._already_approved = True
             notes = (payment.admin_notes or "").strip()
             if notes.startswith("RENEWAL:"):
                 parts = notes.split("|", 1)[0].strip().split(":")
                 if len(parts) >= 3:
                     try:
                         sub_uuid = uuid.UUID(parts[1].strip())
-                        return await self.session.get(Subscription, sub_uuid)
+                        existing_renew_sub = await self.session.get(Subscription, sub_uuid)
+                        if existing_renew_sub is not None:
+                            existing_renew_sub._already_approved = True
+                        return existing_renew_sub
                     except Exception:
                         pass
             if payment.order_id:
@@ -476,8 +509,10 @@ class OrderService:
                 )
                 existing_sub = sub_res.scalar_one_or_none()
                 if existing_sub:
+                    existing_sub._already_approved = True
                     return existing_sub
                 logger.info(f"Payment {payment_id} is PAID but subscription missing. Retrying provisioning now...")
+                payment._already_approved = False
                 subscription = await self.subscription_service.provision_subscription_for_order(payment.order_id)
                 await self.session.flush()
                 return subscription
@@ -493,16 +528,71 @@ class OrderService:
                 f"امکان تایید این پرداخت وجود ندارد (وضعیت فعلی: {payment.status})."
             )
 
+        # Re-check inside locked transaction that no OTHER PAID payment already claimed effective_ref
+        if effective_ref:
+            other_paid = (
+                await self.session.execute(
+                    select(Payment.id).where(
+                        Payment.status == PaymentStatus.PAID,
+                        Payment.reference_id == effective_ref,
+                        Payment.id != payment.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if other_paid is not None:
+                raise VPNPrivateError("این شماره مرجع یا پیگیری قبلاً برای تراکنش دیگری ثبت شده است.")
+
         existing_notes = (payment.admin_notes or "").strip()
         paid_now = datetime.now(timezone.utc)
 
-        # Atomic conditional claim: prevents concurrent double-approval on SQLite & PostgreSQL
-        claim_res = await self.session.execute(
-            update(Payment)
-            .where(Payment.id == payment.id, Payment.status.in_(list(allowed_claim_statuses)))
-            .values(status=PaymentStatus.PAID, paid_at=paid_now, admin_id=admin_id)
-        )
+        claim_conditions = [
+            Payment.id == payment.id,
+            Payment.status.in_(list(allowed_claim_statuses)),
+        ]
+        claim_values = {
+            "status": PaymentStatus.PAID,
+            "paid_at": paid_now,
+            "admin_id": admin_id,
+        }
+        if effective_ref:
+            OtherPayment = Payment.__table__.alias("other_paid_payments")
+            claim_conditions.append(
+                ~exists(
+                    select(OtherPayment.c.id).where(
+                        and_(
+                            OtherPayment.c.status == PaymentStatus.PAID,
+                            OtherPayment.c.reference_id == effective_ref,
+                            OtherPayment.c.id != payment.id,
+                        )
+                    )
+                )
+            )
+            claim_values["reference_id"] = effective_ref
+
+        # Atomic conditional claim: prevents concurrent double-approval and reference replay on SQLite & PostgreSQL
+        try:
+            async with self.session.begin_nested():
+                claim_res = await self.session.execute(
+                    update(Payment)
+                    .where(and_(*claim_conditions))
+                    .values(**claim_values)
+                )
+        except IntegrityError as exc:
+            raise VPNPrivateError("این شماره مرجع یا پیگیری قبلاً برای تراکنش دیگری ثبت شده است.") from exc
+
         if (claim_res.rowcount or 0) != 1:
+            if effective_ref:
+                dup_check = (
+                    await self.session.execute(
+                        select(Payment.id).where(
+                            Payment.status == PaymentStatus.PAID,
+                            Payment.reference_id == effective_ref,
+                            Payment.id != payment.id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if dup_check is not None:
+                    raise VPNPrivateError("این شماره مرجع یا پیگیری قبلاً برای تراکنش دیگری ثبت شده است.")
             raise VPNPrivateError("این پرداخت قبلاً پردازش شده یا دیگر در وضعیت انتظار نیست.")
         await self.session.flush()
         await self.session.refresh(payment)
@@ -523,8 +613,8 @@ class OrderService:
                         payment.admin_notes = f"{existing_notes} | {admin_notes.strip()}"
                     else:
                         payment.admin_notes = admin_notes
-                if reference_id:
-                    payment.reference_id = reference_id
+                if effective_ref:
+                    payment.reference_id = effective_ref
 
                 await self.accounting.record_order_direct_gateway(
                     user_id=str(payment.user_id),
@@ -555,8 +645,8 @@ class OrderService:
         if not payment.order_id:
             if admin_notes:
                 payment.admin_notes = admin_notes
-            if reference_id:
-                payment.reference_id = reference_id
+            if effective_ref:
+                payment.reference_id = effective_ref
 
             await self.wallet_service.credit(
                 user_id=payment.user_id,
@@ -595,8 +685,8 @@ class OrderService:
 
         if admin_notes:
             payment.admin_notes = admin_notes
-        if reference_id:
-            payment.reference_id = reference_id
+        if effective_ref:
+            payment.reference_id = effective_ref
 
         # Financial Ledger entry
         await self.accounting.record_order_direct_gateway(

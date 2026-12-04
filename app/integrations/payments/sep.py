@@ -95,6 +95,7 @@ class SEPGateway(BasePaymentGateway):
         amount_irr: int,
         terminal_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        expected_res_num: Optional[str] = None,
     ) -> PaymentVerifyResult:
         """Verify transaction with SEP server-to-server."""
         term_id = str(terminal_id or self.terminal_id).strip()
@@ -126,6 +127,25 @@ class SEPGateway(BasePaymentGateway):
                 final_ref = str(tx_detail.get("RefNum") or ref_num)
 
                 if is_success:
+                    # Verify ResNum order binding whenever expected_res_num is provided and ResNum is returned
+                    exp_res = str(
+                        expected_res_num
+                        if expected_res_num is not None
+                        else (metadata.get("expected_res_num") if isinstance(metadata, dict) else "")
+                        or ""
+                    ).strip()
+                    if exp_res and ("ResNum" in tx_detail or "ResNum" in data):
+                        raw_res_num = tx_detail.get("ResNum") if "ResNum" in tx_detail else data.get("ResNum")
+                        if str(raw_res_num or "").strip() != exp_res:
+                            logger.warning(
+                                f"SEP ResNum mismatch: expected={exp_res}, got={raw_res_num}"
+                            )
+                            return PaymentVerifyResult(
+                                success=False,
+                                error_message="شناسه سفارش (ResNum) تاییدشده توسط درگاه سامان با سفارش مطابقت ندارد.",
+                                raw_response=data,
+                            )
+
                     # Verify reported amounts in TransactionDetail whenever present
                     for amt_key in ("OrginalAmount", "OriginalAmount", "AffectiveAmount"):
                         reported_amt = tx_detail.get(amt_key)

@@ -291,11 +291,22 @@ async def get_live_web_base_path(db: AsyncSession | None = None) -> str:
     return normalized
 
 
+def _sanitize_domain_error_message(raw_msg: str) -> str:
+    """Strip internal/upstream URLs, httpx boilerplate, and tokens from domain error responses."""
+    import re
+    msg = str(raw_msg or "خطا در پردازش درخواست.")
+    msg = re.sub(r"bot\d+:[A-Za-z0-9_-]+", "bot[REDACTED]", msg)
+    msg = re.sub(r"\s*For more information check:\s*https?://\S+", "", msg)
+    msg = re.sub(r"https?://[^\s'\"<>)\]]+", "[redacted-url]", msg)
+    return msg.strip()
+
+
 def create_app() -> FastAPI:
-    is_prod = (getattr(settings, "ENVIRONMENT", "").lower() == "production") and not getattr(settings, "DEBUG", False)
-    docs_url = None if is_prod else "/docs"
-    redoc_url = None if is_prod else "/redoc"
-    openapi_url = None if is_prod else "/openapi.json"
+    env_lower = str(getattr(settings, "ENVIRONMENT", "") or "").strip().lower()
+    enable_docs = bool(getattr(settings, "DEBUG", False)) or env_lower in ("development", "local", "dev")
+    docs_url = "/docs" if enable_docs else None
+    redoc_url = "/redoc" if enable_docs else None
+    openapi_url = "/openapi.json" if enable_docs else None
 
     app = FastAPI(
         title=settings.PROJECT_NAME,
@@ -307,7 +318,8 @@ def create_app() -> FastAPI:
     )
 
     # In production, specify explicit allowed origins for security
-    allowed_origins = [settings.SERVER_HOST] if (is_prod and settings.SERVER_HOST) else ["*"]
+    is_prod_like = (not enable_docs) and env_lower not in ("test", "testing")
+    allowed_origins = [settings.SERVER_HOST] if (is_prod_like and settings.SERVER_HOST) else ["*"]
 
     app.add_middleware(
         CORSMiddleware,
@@ -317,11 +329,31 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path or ""
+
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+
+        if not path.startswith(("/app", "/webapp", "/mini-app", "/static/webapp.html")):
+            response.headers.setdefault("X-Frame-Options", "DENY")
+
+        if admin._is_https_request(request):
+            response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+
+        if path.startswith("/api/") and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "no-store"
+
+        return response
+
     @app.exception_handler(VPNPrivateError)
     async def vpn_private_exception_handler(request: Request, exc: VPNPrivateError):
         return JSONResponse(
             status_code=400,
-            content={"detail": str(exc)},
+            content={"detail": _sanitize_domain_error_message(str(exc))},
         )
 
     app.include_router(health.router, tags=["Health"])
@@ -367,7 +399,7 @@ def create_app() -> FastAPI:
         if await get_live_web_base_path(db):
             raise HTTPException(status_code=404, detail="Not Found")
         from app.api.routes.admin import setup_admin_2fa
-        return await setup_admin_2fa(regenerate=True, admin=admin_user, db=db)
+        return await setup_admin_2fa(regenerate=False, admin=admin_user, db=db)
 
     @app.api_route("/{custom_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_dynamic_web_base_path(
@@ -389,7 +421,7 @@ def create_app() -> FastAPI:
                 creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=auth_val[7:].strip())
             admin_user = await get_current_admin(request=request, auth_header=creds, db=db)
             from app.api.routes.admin import setup_admin_2fa
-            return await setup_admin_2fa(regenerate=True, admin=admin_user, db=db)
+            return await setup_admin_2fa(regenerate=False, admin=admin_user, db=db)
         raise HTTPException(status_code=404, detail="Not Found")
 
     return app

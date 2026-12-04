@@ -604,6 +604,9 @@
     let isBuyingProduct = false;
     let isActivatingGrace = false;
     let isTogglingAutoRenew = false;
+    let initialUrlTgId = null;
+    let initialUrlSubId = null;
+    let initialUrlToken = null;
 
     // HTML escaping helper (XSS prevention)
     function escapeHtml(str) {
@@ -657,6 +660,9 @@
       if (initDataHeader && !headers['Authorization']) {
         headers['Authorization'] = initDataHeader;
       }
+      if (initialUrlToken && !headers['X-Subscription-Token']) {
+        headers['X-Subscription-Token'] = initialUrlToken;
+      }
       if (!headers['Content-Type'] && options.method && options.method !== 'GET') {
         headers['Content-Type'] = 'application/json';
       }
@@ -667,9 +673,17 @@
     async function initApp() {
       try {
         const urlParams = new URLSearchParams(window.location.search);
-        let tgId = urlParams.get('tg_id');
-        let subId = urlParams.get('sub_id');
-        let token = urlParams.get('token');
+        if (urlParams.get('tg_id')) initialUrlTgId = urlParams.get('tg_id');
+        if (urlParams.get('sub_id')) initialUrlSubId = urlParams.get('sub_id');
+        if (urlParams.get('token')) initialUrlToken = urlParams.get('token');
+
+        if (window.location.search) {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
+
+        let tgId = initialUrlTgId;
+        let subId = initialUrlSubId;
+        let token = initialUrlToken;
 
         if (!tgId && tg?.initDataUnsafe?.user?.id) {
           tgId = tg.initDataUnsafe.user.id;
@@ -678,9 +692,13 @@
         const queryParams = new URLSearchParams();
         if (tgId) queryParams.set('tg_id', tgId);
         if (subId) queryParams.set('sub_id', subId);
-        if (token) queryParams.set('token', token);
+        const qs = queryParams.toString();
+        const reqHeaders = token ? { 'X-Subscription-Token': token } : {};
 
-        const res = await webappApiFetch(`/api/v1/webapp/user-data?${queryParams.toString()}`);
+        const res = await webappApiFetch(
+          qs ? `/api/v1/webapp/user-data?${qs}` : '/api/v1/webapp/user-data',
+          { headers: reqHeaders }
+        );
         if (!res.ok) {
           const errPayload = await res.json().catch(() => ({}));
           throw new Error(errPayload.detail || errPayload.message || 'خطا در دریافت اطلاعات از سرور');
@@ -740,7 +758,7 @@
         document.getElementById('active-sub-card').classList.remove('hidden');
 
         // Respect ?sub_id=... query param (or preserve current selection) before falling back to subs[0]
-        const requestedSubId = new URLSearchParams(window.location.search).get('sub_id');
+        const requestedSubId = new URLSearchParams(window.location.search).get('sub_id') || initialUrlSubId;
         const matchedSub = (requestedSubId && subs.find(s => s.id === requestedSubId))
           || (selectedSub && subs.find(s => s.id === selectedSub.id))
           || subs[0];
@@ -973,7 +991,7 @@
       }
       try {
         const urlParams = new URLSearchParams(window.location.search);
-        const tgId = urlParams.get('tg_id') || tg?.initDataUnsafe?.user?.id;
+        const tgId = urlParams.get('tg_id') || initialUrlTgId || tg?.initDataUnsafe?.user?.id;
         const res = await webappApiFetch('/api/v1/webapp/auto-renew/toggle', {
           method: 'POST',
           body: JSON.stringify({
@@ -1018,7 +1036,7 @@
         btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i><span>در حال فعال‌سازی...</span>';
       }
       try {
-        const tgId = tg?.initDataUnsafe?.user?.id || new URLSearchParams(window.location.search).get('tg_id');
+        const tgId = tg?.initDataUnsafe?.user?.id || new URLSearchParams(window.location.search).get('tg_id') || initialUrlTgId;
         const res = await webappApiFetch('/api/v1/webapp/emergency-grace', {
           method: 'POST',
           body: JSON.stringify({
@@ -1232,7 +1250,8 @@
     }
 
     function openBotWalletTopup() {
-      const botName = appData?.bot_username || 'vpnprivatebot';
+      const rawBotName = String(appData?.bot_username || 'vpnprivatebot').replace(/^@/, '').trim();
+      const botName = /^[a-zA-Z0-9_]{5,32}$/.test(rawBotName) ? rawBotName : 'vpnprivatebot';
       const tgLink = `https://t.me/${botName}?start=wallet`;
       if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openTelegramLink) {
         window.Telegram.WebApp.openTelegramLink(tgLink);
@@ -1569,10 +1588,11 @@
 
     // Run on mount
     window.addEventListener('DOMContentLoaded', () => {
+      const initialHash = window.location.hash;
       initApp();
-      if (window.location.hash === '#wheel') {
+      if (initialHash === '#wheel') {
         setTimeout(() => switchTab('tab-wheel'), 200);
-      } else if (window.location.hash === '#gift') {
+      } else if (initialHash === '#gift') {
         setTimeout(() => switchTab('tab-gift'), 200);
       }
     });

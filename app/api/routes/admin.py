@@ -54,10 +54,12 @@ from app.services.settings_service import SettingsService
 from app.database.models.voucher import Voucher
 from app.database.models.bot import TelegramBot
 import httpx
+import socket
 from app.core.totp import (
     generate_totp_secret,
     get_totp_code,
     verify_totp,
+    verify_totp_async,
     generate_otpauth_uri,
     generate_qr_code_base64,
 )
@@ -118,6 +120,109 @@ def _redact_proxy_url(proxy_url: str) -> str:
     except Exception:
         pass
     return proxy_url
+
+
+def _mask_secret(val: Optional[str], prefix: int = 6, suffix: int = 4) -> str:
+    """Mask sensitive tokens/keys while keeping a short recognizable prefix/suffix."""
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if len(s) <= (prefix + suffix):
+        return "***"
+    return f"{s[:prefix]}...{s[-suffix:]}"
+
+
+def _is_gateway_secret_field(key: str) -> bool:
+    k = str(key or "").strip().lower()
+    if k in ("pin", "secret", "key", "client_secret", "webhook_secret"):
+        return True
+    return _is_sensitive_setting_key(key)
+
+
+def _redact_gateway_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Redact secret keys/passwords inside payment gateway configuration dicts."""
+    if not isinstance(cfg, dict):
+        return {}
+    out: Dict[str, Any] = {}
+    for k, v in cfg.items():
+        if _is_gateway_secret_field(k):
+            out[k] = _mask_secret(str(v)) if v else ""
+        elif isinstance(v, dict):
+            out[k] = _redact_gateway_config(v)
+        else:
+            out[k] = v
+    return out
+
+
+def _merge_gateway_config_preserving_secrets(
+    existing_cfg: Optional[Dict[str, Any]],
+    incoming_cfg: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Preserve stored gateway secrets if the caller echoes back the masked placeholder."""
+    old = existing_cfg if isinstance(existing_cfg, dict) else {}
+    merged: Dict[str, Any] = {}
+    for k, v in incoming_cfg.items():
+        if _is_gateway_secret_field(k) and k in old and old.get(k):
+            v_str = str(v or "").strip()
+            old_masked = _mask_secret(str(old[k]))
+            if v_str in (old_masked, "***", "***REDACTED***"):
+                merged[k] = old[k]
+                continue
+        merged[k] = v
+    return merged
+
+
+def _validate_outbound_panel_url(url: str) -> None:
+    """Validate outbound panel URL scheme and block cloud metadata / link-local / multicast SSRF targets.
+
+    Allows normal public IPs and co-located localhost/127.0.0.1/LAN 3x-ui instances.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="آدرس پنل نمی‌تواند خالی باشد.")
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise HTTPException(
+            status_code=400,
+            detail="پروتکل آدرس پنل نامعتبر است. فقط http و https مجاز هستند.",
+        )
+    if parsed.username or parsed.password:
+        raise HTTPException(
+            status_code=400,
+            detail="درج نام کاربری یا رمز عبور مستقیم در آدرس پنل مجاز نیست.",
+        )
+    hostname = (parsed.hostname or "").strip().lower()
+    if not hostname:
+        raise HTTPException(status_code=400, detail="هاست آدرس پنل نامعتبر است.")
+    if hostname in ("metadata.google.internal", "metadata", "instance-data", "0.0.0.0", "::"):
+        raise HTTPException(status_code=400, detail="آدرس مقصد پنل به دلایل امنیتی مجاز نیست.")
+
+    alicloud_meta = ipaddress.ip_network("100.100.100.200/32")
+
+    def _check_blocked_ip(ip_obj: ipaddress._BaseAddress) -> None:
+        if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+            raise HTTPException(status_code=400, detail="آدرس IP مقصد پنل مجاز نیست.")
+        if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in alicloud_meta:
+            raise HTTPException(status_code=400, detail="آدرس IP مقصد پنل مجاز نیست.")
+
+    try:
+        ip_lit = ipaddress.ip_address(hostname)
+        _check_blocked_ip(ip_lit)
+        return
+    except ValueError:
+        pass
+
+    # If hostname resolves via DNS, ensure none of the resolved IPs are metadata/link-local/multicast
+    try:
+        infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme.lower() == "https" else 80), proto=socket.IPPROTO_TCP)
+        for info in infos:
+            addr_str = info[4][0]
+            try:
+                _check_blocked_ip(ipaddress.ip_address(addr_str))
+            except ValueError:
+                continue
+    except socket.gaierror:
+        pass
 
 
 def _is_super_admin(admin: Optional[User]) -> bool:
@@ -430,11 +535,23 @@ class Verify2FARequest(BaseModel):
 
 
 def _is_trusted_proxy_ip(ip_str: str) -> bool:
+    if not ip_str:
+        return False
     try:
-        ip = ipaddress.ip_address(ip_str)
-        return ip.is_loopback or ip.is_private
+        ip = ipaddress.ip_address(ip_str.strip())
     except ValueError:
         return False
+    raw_cidrs = str(getattr(settings, "TRUSTED_PROXY_IPS", "127.0.0.1/32,::1/128") or "")
+    for part in raw_cidrs.split(","):
+        cidr = part.strip()
+        if not cidr:
+            continue
+        try:
+            if ip in ipaddress.ip_network(cidr, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def _get_client_ip(request: Request) -> str:
@@ -503,11 +620,20 @@ async def record_audit(
 
 
 def _is_https_request(request: Request) -> bool:
-    """Detect whether the client connection is HTTPS (directly or behind reverse proxy)."""
-    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-    if proto:
-        return proto == "https"
-    return request.url.scheme.lower() == "https"
+    """Detect whether the client connection is HTTPS (directly, via trusted proxy, or production HTTPS host)."""
+    if request.url.scheme.lower() == "https":
+        return True
+    direct_peer = request.client.host if request.client else ""
+    if direct_peer and _is_trusted_proxy_ip(direct_peer):
+        proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        if proto == "https":
+            return True
+    if (
+        str(getattr(settings, "ENVIRONMENT", "") or "").strip().lower() == "production"
+        and str(getattr(settings, "SERVER_HOST", "") or "").strip().lower().startswith("https://")
+    ):
+        return True
+    return False
 
 
 # -------------------------------------------------------------
@@ -669,11 +795,13 @@ async def admin_login(
             detail=f"نام کاربری یا رمز عبور اشتباه است. (فرصت‌های باقیمانده: {remaining_tries})",
         )
 
-    # Success! Clear failed attempts
-    await security_store.reset_login_failures(client_ip)
-
-    # Two-Factor Authentication via Telegram
+    # Two-Factor Authentication via Telegram / TOTP
     if settings.ADMIN_2FA_ENABLED:
+        if not await security_store.check_rate_limit(f"2fa_send:{client_ip}", 5, 300):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="تعداد درخواست‌های ارسال کد دو مرحله‌ای بیش از حد مجاز است. لطفاً چند دقیقه صبر کنید.",
+            )
         otp_code = f"{secrets.randbelow(900000) + 100000}"
         session_token = secrets.token_urlsafe(32)
         await security_store.set_otp_session(
@@ -710,7 +838,7 @@ async def admin_login(
             if not getattr(settings, "ADMIN_TOTP_SECRET", ""):
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"خطا در ارسال کد تأیید تلگرام: {str(e)}",
+                    detail="خطا در ارسال کد تأیید دو مرحله‌ای به تلگرام.",
                 )
         finally:
             if bot is not None:
@@ -726,7 +854,8 @@ async def admin_login(
             "message": "کد تأیید ۶ رقمی به تلگرام شما ارسال شد." if not getattr(settings, "ADMIN_TOTP_SECRET", "") else "کد تأیید به تلگرام ارسال شد یا از کد ۶ رقمی Google Authenticator استفاده نمایید.",
         }
 
-    # Direct JWT issue if 2FA disabled
+    # Direct JWT issue if 2FA disabled — clear failed attempts now
+    await security_store.reset_login_failures(client_ip)
     token = create_admin_token(
         telegram_id=admin_tg_id,
         username=username_found,
@@ -739,7 +868,7 @@ async def admin_login(
         max_age=86400 * 7,
         httponly=True,
         secure=is_secure_cookie,
-        samesite="lax",
+        samesite="strict",
     )
     return {
         "success": True,

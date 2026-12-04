@@ -2,6 +2,7 @@
 import asyncio
 import logging
 from typing import Optional, Tuple
+from urllib.parse import urlsplit
 from aiogram import Bot, Dispatcher
 from aiogram.enums import ParseMode
 from aiogram.client.default import DefaultBotProperties
@@ -90,6 +91,18 @@ async def get_active_bot_token_async() -> str:
     return token
 
 
+def _redact_proxy_url(proxy_url: str) -> str:
+    """Redact credentials from proxy URL before logging."""
+    try:
+        parts = urlsplit(proxy_url.strip())
+        if parts.scheme and parts.hostname:
+            port_part = f":{parts.port}" if parts.port else ""
+            return f"{parts.scheme}://{parts.hostname}{port_part}"
+    except Exception:
+        pass
+    return "<redacted-proxy>"
+
+
 def create_bot(token: Optional[str] = None, proxy: Optional[str] = None) -> Bot:
     """Instantiate Aiogram Bot instance with proxy support."""
     bot_token, bot_proxy = get_active_bot_config()
@@ -99,7 +112,7 @@ def create_bot(token: Optional[str] = None, proxy: Optional[str] = None) -> Bot:
     bot_session = None
     if final_proxy and final_proxy.strip():
         bot_session = AiohttpSession(proxy=final_proxy.strip())
-        logger.info(f"Configured Bot with proxy: {final_proxy.strip()}")
+        logger.info(f"Configured Bot with proxy: {_redact_proxy_url(final_proxy)}")
 
     return Bot(
         token=final_token,
@@ -117,7 +130,7 @@ async def create_bot_async(token: Optional[str] = None, proxy: Optional[str] = N
     bot_session = None
     if final_proxy and final_proxy.strip():
         bot_session = AiohttpSession(proxy=final_proxy.strip())
-        logger.info(f"Configured Bot asynchronously with proxy: {final_proxy.strip()}")
+        logger.info(f"Configured Bot asynchronously with proxy: {_redact_proxy_url(final_proxy)}")
 
     return Bot(
         token=final_token,

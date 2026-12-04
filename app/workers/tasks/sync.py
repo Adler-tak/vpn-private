@@ -1,6 +1,7 @@
 """Background synchronization tasks for panels, traffic, and expirations."""
 import asyncio
 from datetime import datetime, timezone
+import html
 import logging
 from sqlalchemy import select, and_
 from app.workers.celery_app import celery_app
@@ -60,7 +61,7 @@ async def _check_and_send_quota_alert(session, sub: Subscription, ratio: float) 
                 exp = sub.expires_at if sub.expires_at.tzinfo else sub.expires_at.replace(tzinfo=timezone.utc)
                 rem_days = max(0, (exp - now).days)
 
-            webapp_url = f"{settings.SERVER_HOST}/webapp?sub_id={sub.id}&tg_id={user.telegram_id}"
+            webapp_url = f"{settings.SERVER_HOST}/webapp"
             is_valid_webapp = (
                 webapp_url.startswith("https://")
                 or "localhost" in webapp_url
@@ -78,10 +79,11 @@ async def _check_and_send_quota_alert(session, sub: Subscription, ratio: float) 
                     InlineKeyboardButton(text="🛍 باز کردن در مینی‌اپ", web_app=WebAppInfo(url=webapp_url))
                 ])
 
+            safe_email = html.escape(str(sub.client_email or ""))
             alert_msg = (
                 f"⚠️ <b>هشدار مصرف حجم اشتراک ({level}٪):</b>\n\n"
                 f"مشترک گرامی، شما <b>{level}٪</b> از ترافیک مجاز سرویس خود را مصرف کرده‌اید!\n\n"
-                f"🏷 <b>اکانت:</b> <code>{sub.client_email}</code>\n"
+                f"🏷 <b>اکانت:</b> <code>{safe_email}</code>\n"
                 f"📊 <b>ترافیک مصرفی:</b> <b>{used_gb}</b> از <b>{limit_gb} گیگابایت</b>\n"
                 f"⏳ <b>حجم باقیمانده:</b> <b>{rem_gb} گیگابایت</b> ({rem_days} روز اعتبار مانده)\n\n"
                 f"💡 <i>جهت جلوگیری از قطعی اینترنت، می‌توانید همین حالا سرویس خود را تمدید فرمایید یا به پلن بالاتر تغییر دهید:</i>"

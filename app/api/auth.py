@@ -5,6 +5,7 @@ import hmac
 import hashlib
 import base64
 import secrets
+import urllib.parse
 from typing import Optional, Dict, Any
 from fastapi import Request, HTTPException, Depends, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -77,7 +78,7 @@ def verify_admin_token(token: str) -> Optional[Dict[str, Any]]:
         now = int(time.time())
         if payload.get("exp", 0) < now:
             return None
-        if security_store._token_epoch and payload.get("iat", 0) <= security_store._token_epoch:
+        if security_store._token_epoch and payload.get("iat", 0) < security_store._token_epoch:
             return None
         if token in security_store._blacklisted_tokens and now < security_store._blacklisted_tokens[token]:
             return None
@@ -94,7 +95,7 @@ async def async_verify_admin_token(token: str) -> Optional[Dict[str, Any]]:
     if await security_store.is_token_blacklisted(token):
         return None
     epoch = await security_store.get_token_epoch()
-    if epoch and payload.get("iat", 0) <= epoch:
+    if epoch and payload.get("iat", 0) < epoch:
         return None
     return payload
 
@@ -109,6 +110,66 @@ async def revoke_all_tokens():
     await security_store.set_token_epoch()
 
 
+def _normalize_url_netloc(raw_url: str) -> str:
+    """Extract normalized lowercase netloc (stripping default :80/:443 ports) from URL or host."""
+    val = (raw_url or "").strip()
+    if not val:
+        return ""
+    if "://" not in val:
+        val = f"https://{val}"
+    parsed = urllib.parse.urlparse(val)
+    netloc = (parsed.netloc or "").strip().lower()
+    if parsed.scheme.lower() == "http" and netloc.endswith(":80"):
+        netloc = netloc[:-3]
+    elif parsed.scheme.lower() == "https" and netloc.endswith(":443"):
+        netloc = netloc[:-4]
+    return netloc
+
+
+def _verify_cookie_csrf_origin(request: Request) -> None:
+    """Enforce Origin / Referer same-origin validation on state-changing cookie-authenticated requests."""
+    if request.method.upper() not in ("POST", "PUT", "DELETE", "PATCH"):
+        return
+
+    origin = (request.headers.get("origin") or "").strip()
+    referer = (request.headers.get("referer") or "").strip()
+
+    # Allow programmatic/TestClient calls that omit Origin (or send "null") and omit Referer
+    if (not origin or origin.lower() == "null") and not referer:
+        return
+
+    allowed_netlocs = set()
+    req_netloc = _normalize_url_netloc(f"{request.url.scheme}://{request.url.netloc}")
+    if req_netloc:
+        allowed_netlocs.add(req_netloc)
+    raw_req_netloc = (request.url.netloc or "").strip().lower()
+    if raw_req_netloc:
+        allowed_netlocs.add(raw_req_netloc)
+
+    srv_host = str(getattr(settings, "SERVER_HOST", "") or "").strip()
+    if srv_host:
+        srv_netloc = _normalize_url_netloc(srv_host)
+        if srv_netloc:
+            allowed_netlocs.add(srv_netloc)
+
+    if origin and origin.lower() != "null":
+        origin_netloc = _normalize_url_netloc(origin)
+        if not origin_netloc or origin_netloc not in allowed_netlocs:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="درخواست نامعتبر است (عدم تطابق مبدا امنیتی CSRF).",
+            )
+        return
+
+    if referer:
+        ref_netloc = _normalize_url_netloc(referer)
+        if not ref_netloc or ref_netloc not in allowed_netlocs:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="درخواست نامعتبر است (عدم تطابق ارجاع‌دهنده امنیتی CSRF).",
+            )
+
+
 async def get_current_admin(
     request: Request,
     auth_header: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
@@ -116,16 +177,21 @@ async def get_current_admin(
 ) -> User:
     """FastAPI Dependency for securing admin endpoints via Cookie or Bearer header."""
     token = None
+    used_cookie_auth = False
     if auth_header and auth_header.credentials:
         token = auth_header.credentials
     elif "admin_token" in request.cookies:
         token = request.cookies.get("admin_token")
+        used_cookie_auth = True
 
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="احراز هویت انجام نشده است. لطفاً وارد پنل شوید.",
         )
+
+    if used_cookie_auth:
+        _verify_cookie_csrf_origin(request)
 
     payload = await async_verify_admin_token(token)
     if not payload:

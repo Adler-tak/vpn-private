@@ -7,8 +7,10 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Index,
     String,
     Text,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -16,8 +18,25 @@ from app.database.session import Base
 from app.core.constants import PaymentMethod, PaymentStatus
 
 
+_PAID_STATUS_VAL = (
+    PaymentStatus.PAID.value if hasattr(PaymentStatus.PAID, "value") else str(PaymentStatus.PAID)
+)
+_PAID_REF_WHERE_SQL = text(
+    f"status = '{_PAID_STATUS_VAL}' AND reference_id IS NOT NULL AND reference_id != ''"
+)
+
+
 class Payment(Base):
     __tablename__ = "payments"
+    __table_args__ = (
+        Index(
+            "uq_payments_paid_reference_id",
+            "reference_id",
+            unique=True,
+            postgresql_where=_PAID_REF_WHERE_SQL,
+            sqlite_where=_PAID_REF_WHERE_SQL,
+        ),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     order_id = Column(UUID(as_uuid=True), ForeignKey("orders.id"), nullable=True, index=True) # None for wallet topup
@@ -27,7 +46,7 @@ class Payment(Base):
     gateway_id = Column(UUID(as_uuid=True), ForeignKey("payment_gateways.id"), nullable=True, index=True)
     status = Column(String(32), default=PaymentStatus.PENDING, nullable=False, index=True)
     tracking_code = Column(String(128), unique=True, nullable=True, index=True)
-    reference_id = Column(String(128), nullable=True) # Gateway RefID / Card-to-Card ref
+    reference_id = Column(String(128), nullable=True, index=True) # Gateway RefID / Card-to-Card ref
     admin_id = Column(BigInteger, nullable=True) # Telegram ID of verifying admin
     admin_notes = Column(Text, nullable=True)
     paid_at = Column(DateTime(timezone=True), nullable=True)

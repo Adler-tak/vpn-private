@@ -171,6 +171,7 @@ class Settings(BaseSettings):
     SERVER_HOST: str = "http://localhost:8000"
     WEBAPP_URL: Optional[str] = None
     WEB_BASE_PATH: str = ""
+    TRUSTED_PROXY_IPS: str = "127.0.0.1/32,::1/128"
 
     @field_validator("WEB_BASE_PATH", mode="before")
     @classmethod

@@ -3,6 +3,7 @@
 # Database Disaster Recovery & Restore Script for VPN Private
 # =====================================================================
 set -euo pipefail
+umask 077
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/vpnprivate}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,7 +21,7 @@ if [ -z "${BACKUP_FILE}" ]; then
         read -r -p "Enter full path to backup file (.db.gz, .sql.gz, .db): " BACKUP_FILE < /dev/tty || true
     else
         echo "Available backups in ${BACKUP_DIR}:"
-        backups=($(ls -t "${BACKUP_DIR}"/vpn_private_* 2>/dev/null || true))
+        mapfile -t backups < <(ls -1t "${BACKUP_DIR}"/vpn_private_* 2>/dev/null || true)
         if [ ${#backups[@]} -eq 0 ]; then
             echo "No backups found."
             read -r -p "Enter full path to backup file: " BACKUP_FILE < /dev/tty || true
@@ -34,6 +35,10 @@ if [ -z "${BACKUP_FILE}" ]; then
             if [ "$choice" = "0" ] || [ -z "$choice" ]; then
                 echo "Restore cancelled."
                 exit 0
+            fi
+            if [[ ! "$choice" =~ ^[0-9]+$ ]]; then
+                echo "Invalid selection."
+                exit 1
             fi
             idx=$((choice-1))
             if [ $idx -ge 0 ] && [ $idx -lt ${#backups[@]} ]; then

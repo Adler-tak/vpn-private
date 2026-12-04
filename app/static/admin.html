@@ -6280,7 +6280,7 @@
               ` : ''}
               <div class="flex justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800">
                 <span>زمان ارسال:</span>
-                <span>${p.created_at}</span>
+                <span>${escapeHtml(p.created_at)}</span>
               </div>
             </div>
 
@@ -6982,6 +6982,49 @@
       }
     }
 
+    const _OFFLINE_QR_PLACEHOLDER = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180">' +
+      '<rect width="180" height="180" rx="12" fill="#0f172a"/>' +
+      '<rect x="10" y="10" width="160" height="160" rx="8" fill="none" stroke="#334155" stroke-dasharray="4 4"/>' +
+      '<text x="90" y="84" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="12">QR آفلاین</text>' +
+      '<text x="90" y="106" text-anchor="middle" fill="#64748b" font-family="sans-serif" font-size="10">لینک را کپی نمایید</text>' +
+      '</svg>'
+    );
+
+    function setLocalSubQrImage(qrImg, qrData) {
+      if (!qrImg) return;
+      if (!qrData) {
+        qrImg.removeAttribute('src');
+        return;
+      }
+      try {
+        if (typeof window.QRCode === 'function') {
+          const holder = document.createElement('div');
+          new window.QRCode(holder, {
+            text: String(qrData),
+            width: 180,
+            height: 180,
+            colorDark: '#000000',
+            colorLight: '#ffffff',
+            correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.L : 1
+          });
+          const canvas = holder.querySelector('canvas');
+          if (canvas && typeof canvas.toDataURL === 'function') {
+            qrImg.src = canvas.toDataURL('image/png');
+            return;
+          }
+          const genImg = holder.querySelector('img');
+          if (genImg && genImg.src && genImg.src.startsWith('data:')) {
+            qrImg.src = genImg.src;
+            return;
+          }
+        }
+      } catch (qrErr) {
+        console.warn('Local QR generation fallback:', qrErr);
+      }
+      qrImg.src = _OFFLINE_QR_PLACEHOLDER;
+    }
+
     async function viewSubDetails(subId) {
       try {
         const res = await apiFetch(`/subscriptions/${subId}/details`);
@@ -6995,7 +7038,7 @@
         const qrData = subUrl || directLink;
         if (qrImg && qrContainer) {
           if (qrData) {
-            qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrData)}`;
+            setLocalSubQrImage(qrImg, qrData);
             qrContainer.classList.remove('hidden');
           } else {
             qrContainer.classList.add('hidden');
@@ -7219,8 +7262,8 @@
             if (noServersBanner) noServersBanner.classList.add('hidden');
             serversGrid.innerHTML = servers.map((s, idx) => `
               <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-emerald-500/50 cursor-pointer select-none transition">
-                <input type="checkbox" value="${s.id}" onchange="updateQuickSubSelectedCount()" ${idx === 0 ? 'checked' : ''} class="quick-sub-srv-cb mt-1 rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-0">
-                <span class="text-base leading-none mt-0.5">${s.flag || '🌐'}</span>
+                <input type="checkbox" value="${escapeHtml(s.id)}" onchange="updateQuickSubSelectedCount()" ${idx === 0 ? 'checked' : ''} class="quick-sub-srv-cb mt-1 rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-0">
+                <span class="text-base leading-none mt-0.5">${escapeHtml(s.flag || '🌐')}</span>
                 <div class="flex-1 min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="font-bold text-white text-xs truncate">${escapeHtml(s.location_name || s.name)}</span>
@@ -7320,7 +7363,7 @@
           const qrContainer = document.getElementById('modal-sub-qr-container');
           const qrData = subUrl || directLink;
           if (qrImg && qrContainer) {
-            qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrData)}`;
+            setLocalSubQrImage(qrImg, qrData);
             qrContainer.classList.remove('hidden');
           }
           openModal('modal-sub-details');
@@ -7927,7 +7970,7 @@
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
                 <div class="w-9 h-9 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-center text-lg shrink-0 shadow-inner">
-                  ${s.flag || '🌐'}
+                  ${escapeHtml(s.flag || '🌐')}
                 </div>
                 <div class="min-w-0">
                   <div class="text-xs font-black text-white truncate">${escapeHtml(s.location_name || s.name)}</div>
@@ -8137,7 +8180,7 @@
         return `
           <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-indigo-500/50 cursor-pointer select-none transition group">
             <input type="checkbox" value="${escapeHtml(loc.code)}" onchange="onLocationCheckboxChange()" ${isChecked ? 'checked' : ''} class="loc-checkbox mt-1 rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-0">
-            <span class="text-base leading-none mt-1">${loc.flag || '🌐'}</span>
+            <span class="text-base leading-none mt-1">${escapeHtml(loc.flag || '🌐')}</span>
             <div class="flex-1 min-w-0">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-bold text-white text-xs">${escapeHtml(loc.name)}</span>
@@ -8281,7 +8324,7 @@
               const inbTag = loc.inbound_info ? ` <span class="text-[9px] text-purple-300 font-mono">(${escapeHtml(loc.code)})</span>` : ` <span class="text-[9px] text-slate-400 font-mono">(${escapeHtml(code)})</span>`;
               return `
                 <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-purple-950/60 text-purple-200 border border-purple-800/80 text-xs font-semibold">
-                  <span>${loc.flag || '🌐'}</span>
+                  <span>${escapeHtml(loc.flag || '🌐')}</span>
                   <span>${escapeHtml(loc.name)}</span>
                   ${inbTag}
                   <button type="button" data-code="${escapeHtml(code)}" onclick="removeLocationChip(this.dataset.code)" class="text-slate-400 hover:text-rose-400 mr-1"><i class="bi bi-x"></i></button>
@@ -8518,7 +8561,7 @@
             </td>
             <td class="p-3 text-center">
               ${a.can_delete ? `
-                <button onclick="removeBotAdmin(${a.telegram_id})" class="px-2.5 py-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white transition text-[11px] font-semibold flex items-center gap-1 mx-auto whitespace-nowrap">
+                <button type="button" data-tg-id="${escapeHtml(String(a.telegram_id))}" onclick="removeBotAdmin(Number(this.dataset.tgId))" class="px-2.5 py-1 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white transition text-[11px] font-semibold flex items-center gap-1 mx-auto whitespace-nowrap">
                   <i class="bi bi-trash"></i>
                   <span>عزل از ادمینی</span>
                 </button>
@@ -11731,12 +11774,12 @@ ${filename}
     // --- Voucher Downloads ---
     function downloadVoucherTemplate() {
       const url = `${API_BASE}/vouchers/template`;
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
 
     function downloadUnusedVouchersExcel() {
       const url = `${API_BASE}/vouchers/export-unused`;
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
 
     function printVoucherBatch(batchId, customBotUser) {
@@ -11744,7 +11787,7 @@ ${filename}
       const cleanBot = botUser.replace(/^@/, '').trim();
       let url = `${API_BASE}/vouchers/print/${encodeURIComponent(batchId)}`;
       if (cleanBot) url += `?bot_username=${encodeURIComponent(cleanBot)}`;
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
 
     async function purgeUsedVouchers() {
@@ -13131,6 +13174,9 @@ ${filename}
         });
         if (res && res.success) {
           const target = res.web_base_path || '/admin';
+          if (!/^\/[a-zA-Z0-9_-]+(\/[a-zA-Z0-9_-]+)*$/.test(target)) {
+            throw new Error('مسیر وب‌پنل بازگشتی نامعتبر است');
+          }
           if (el) el.value = res.web_base_path || '';
           alert('مسیر وب‌پنل با موفقیت به ' + target + ' تغییر کرد. در حال انتقال...');
           window.location.href = target;
@@ -13144,6 +13190,7 @@ ${filename}
       }
     }
   </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" integrity="sha512-CNgIRecGo7nphbeZ04Sc13ka07paqdeTu0WR1IM4kNcpmBAUSHSQX0FslNhTDadL4O5SAGapGt4FodqL8My0mA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 </body>
 </html>
 

@@ -87,7 +87,48 @@ prompt_input() {
     if [ -z "$val" ]; then
         val="$default_val"
     fi
-    eval "$var_ref=\"\$val\""
+    printf -v "$var_ref" '%s' "$val"
+}
+
+_upsert_env_var() {
+    local env_file="$1"
+    local env_key="$2"
+    local env_val="$3"
+    local tmp_file
+    tmp_file="$(umask 077 && mktemp)"
+    local found=0
+    if [ -f "$env_file" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [[ "$line" == "${env_key}="* ]]; then
+                printf '%s=%s\n' "$env_key" "$env_val" >> "$tmp_file"
+                found=1
+            else
+                printf '%s\n' "$line" >> "$tmp_file"
+            fi
+        done < "$env_file"
+    fi
+    if [ "$found" -eq 0 ]; then
+        printf '%s=%s\n' "$env_key" "$env_val" >> "$tmp_file"
+    fi
+    cat "$tmp_file" > "$env_file"
+    rm -f "$tmp_file"
+    chmod 600 "$env_file" 2>/dev/null || true
+}
+
+_remove_env_var() {
+    local env_file="$1"
+    local env_key="$2"
+    [ -f "$env_file" ] || return 0
+    local tmp_file
+    tmp_file="$(umask 077 && mktemp)"
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ "$line" != "${env_key}="* ]]; then
+            printf '%s\n' "$line" >> "$tmp_file"
+        fi
+    done < "$env_file"
+    cat "$tmp_file" > "$env_file"
+    rm -f "$tmp_file"
+    chmod 600 "$env_file" 2>/dev/null || true
 }
 
 # ---------------------------------------------------------------------
@@ -306,26 +347,48 @@ if [ -f "$INSTALL_DIR/.env" ]; then
             prompt_input "Enter Web Admin Username" "${DEF_WEB_USER:-admin}" CFG_WEB_USER
             prompt_input "Enter Web Admin Password" "${DEF_WEB_PASS:-admin}" CFG_WEB_PASS
 
-            # Update .env
-            if grep -q '^ADMIN_WEB_USERNAME=' "$INSTALL_DIR/.env" 2>/dev/null; then
-                sed -i "s/^ADMIN_WEB_USERNAME=.*/ADMIN_WEB_USERNAME=${CFG_WEB_USER}/" "$INSTALL_DIR/.env"
-            else
-                echo "ADMIN_WEB_USERNAME=${CFG_WEB_USER}" >> "$INSTALL_DIR/.env"
+            BCRYPT_HASH=""
+            if python3 -c "import bcrypt" &>/dev/null; then
+                BCRYPT_HASH=$(CFG_WEB_PASS="$CFG_WEB_PASS" python3 - <<'PY' 2>/dev/null || echo ""
+import os
+import bcrypt
+pw = os.environ.get("CFG_WEB_PASS", "").encode("utf-8")
+print(bcrypt.hashpw(pw, bcrypt.gensalt()).decode("utf-8"))
+PY
+)
             fi
-            if grep -q '^ADMIN_WEB_PASSWORD=' "$INSTALL_DIR/.env" 2>/dev/null; then
-                sed -i "s/^ADMIN_WEB_PASSWORD=.*/ADMIN_WEB_PASSWORD=${CFG_WEB_PASS}/" "$INSTALL_DIR/.env"
-            else
-                echo "ADMIN_WEB_PASSWORD=${CFG_WEB_PASS}" >> "$INSTALL_DIR/.env"
-            fi
+            BCRYPT_HASH_ESCAPED="${BCRYPT_HASH//\$/\$\$}"
 
-            # Update data/system_settings.json
+            # Safely update .env without sed injection or plaintext password storage
+            _upsert_env_var "$INSTALL_DIR/.env" "ADMIN_WEB_USERNAME" "$CFG_WEB_USER"
+            _remove_env_var "$INSTALL_DIR/.env" "ADMIN_WEB_PASSWORD"
+            if [ -n "$BCRYPT_HASH_ESCAPED" ]; then
+                _upsert_env_var "$INSTALL_DIR/.env" "ADMIN_WEB_PASSWORD_HASH" "$BCRYPT_HASH_ESCAPED"
+            fi
+            chmod 600 "$INSTALL_DIR/.env"
+
+            # Safely update data/system_settings.json without plaintext password
             mkdir -p "$INSTALL_DIR/data"
-            cat << EOF > "$INSTALL_DIR/data/system_settings.json"
-{
-  "ADMIN_WEB_USERNAME": "${CFG_WEB_USER}",
-  "ADMIN_WEB_PASSWORD": "${CFG_WEB_PASS}"
-}
-EOF
+            chmod 700 "$INSTALL_DIR/data"
+            CFG_WEB_USER="$CFG_WEB_USER" BCRYPT_HASH="$BCRYPT_HASH" SETTINGS_JSON_PATH="$INSTALL_DIR/data/system_settings.json" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+path = Path(os.environ["SETTINGS_JSON_PATH"])
+data = {}
+if path.exists():
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        data = {}
+data["ADMIN_WEB_USERNAME"] = os.environ.get("CFG_WEB_USER", "admin")
+data.pop("ADMIN_WEB_PASSWORD", None)
+if os.environ.get("BCRYPT_HASH"):
+    data["ADMIN_WEB_PASSWORD_HASH"] = os.environ["BCRYPT_HASH"]
+path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+PY
+            chmod 600 "$INSTALL_DIR/data/system_settings.json"
             echo -e "${GREEN}[✓] Web Admin credentials updated.${NC}"
         else
             CFG_WEB_USER="${DEF_WEB_USER:-admin}"
@@ -382,10 +445,16 @@ if [ "$RECONFIGURE" = true ]; then
         ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
     fi
 
-    # Generate Bcrypt hash if available
+    # Generate Bcrypt hash safely via environment variable
     BCRYPT_HASH=""
     if python3 -c "import bcrypt" &>/dev/null; then
-        BCRYPT_HASH=$(python3 -c "import bcrypt; print(bcrypt.hashpw(b'''$CFG_WEB_PASS''', bcrypt.gensalt()).decode())" 2>/dev/null || echo "")
+        BCRYPT_HASH=$(CFG_WEB_PASS="$CFG_WEB_PASS" python3 - <<'PY' 2>/dev/null || echo ""
+import os
+import bcrypt
+pw = os.environ.get("CFG_WEB_PASS", "").encode("utf-8")
+print(bcrypt.hashpw(pw, bcrypt.gensalt()).decode("utf-8"))
+PY
+)
     fi
     # Escape $ signs for Docker Compose interpolation ($$ -> $)
     BCRYPT_HASH_ESCAPED="${BCRYPT_HASH//\$/\$\$}"
@@ -398,7 +467,9 @@ if [ "$RECONFIGURE" = true ]; then
     SERVER_HOST="http://${SERVER_IP}:8000"
 
     echo -e "${YELLOW}[*] Writing configuration to $INSTALL_DIR/.env...${NC}"
-    cat << EOF > "$INSTALL_DIR/.env"
+    (
+        umask 077
+        cat << EOF > "$INSTALL_DIR/.env"
 # =====================================================================
 # VPN Private — Production Core Environment (3-to-97 Rule)
 # Automatically generated by install.sh on $(date -u +"%Y-%m-%d %H:%M:%S UTC")
@@ -416,14 +487,13 @@ API_V1_STR=/api/v1
 SERVER_HOST=${SERVER_HOST}
 
 # Web Admin Authentication Credentials
-ADMIN_WEB_USERNAME=${CFG_WEB_USER}
-ADMIN_WEB_PASSWORD=${CFG_WEB_PASS}
-ADMIN_WEB_PASSWORD_HASH=${BCRYPT_HASH_ESCAPED}
+ADMIN_WEB_USERNAME=
+ADMIN_WEB_PASSWORD_HASH=
 
 # Telegram Bot Initial Bootstrap
-BOT_TOKEN=${CFG_BOT_TOKEN}
-BOT_USERNAME=${CFG_BOT_USER}
-ADMIN_TELEGRAM_IDS=${CFG_ADMIN_IDS}
+BOT_TOKEN=
+BOT_USERNAME=
+ADMIN_TELEGRAM_IDS=
 
 # Database (Default: High-Performance SQLite inside container)
 DATABASE_URL=sqlite+aiosqlite:///vpn_private.db
@@ -434,18 +504,33 @@ REDIS_URL=redis://localhost:6379/0
 CELERY_BROKER_URL=redis://localhost:6379/1
 CELERY_RESULT_BACKEND=redis://localhost:6379/2
 EOF
+    )
+    _upsert_env_var "$INSTALL_DIR/.env" "ADMIN_WEB_USERNAME" "$CFG_WEB_USER"
+    _upsert_env_var "$INSTALL_DIR/.env" "ADMIN_WEB_PASSWORD_HASH" "$BCRYPT_HASH_ESCAPED"
+    _upsert_env_var "$INSTALL_DIR/.env" "BOT_TOKEN" "$CFG_BOT_TOKEN"
+    _upsert_env_var "$INSTALL_DIR/.env" "BOT_USERNAME" "$CFG_BOT_USER"
+    _upsert_env_var "$INSTALL_DIR/.env" "ADMIN_TELEGRAM_IDS" "$CFG_ADMIN_IDS"
 
     mkdir -p "$INSTALL_DIR/data"
-    cat << EOF > "$INSTALL_DIR/data/system_settings.json"
-{
-  "ADMIN_WEB_USERNAME": "${CFG_WEB_USER}",
-  "ADMIN_WEB_PASSWORD": "${CFG_WEB_PASS}",
-  "ADMIN_WEB_PASSWORD_HASH": "${BCRYPT_HASH_ESCAPED}",
-  "BOT_USERNAME": "${CFG_BOT_USER}",
-  "SUPPORT_USERNAME": "${CFG_BOT_USER}Support"
-}
-EOF
+    chmod 700 "$INSTALL_DIR/data"
+    CFG_WEB_USER="$CFG_WEB_USER" BCRYPT_HASH="$BCRYPT_HASH" CFG_BOT_USER="$CFG_BOT_USER" SETTINGS_JSON_PATH="$INSTALL_DIR/data/system_settings.json" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
 
+bot_user = os.environ.get("CFG_BOT_USER", "")
+payload = {
+    "ADMIN_WEB_USERNAME": os.environ.get("CFG_WEB_USER", "admin"),
+    "ADMIN_WEB_PASSWORD_HASH": os.environ.get("BCRYPT_HASH", ""),
+    "BOT_USERNAME": bot_user,
+    "SUPPORT_USERNAME": f"{bot_user}Support",
+}
+Path(os.environ["SETTINGS_JSON_PATH"]).write_text(
+    json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+    encoding="utf-8",
+)
+PY
+    chmod 600 "$INSTALL_DIR/data/system_settings.json"
     chmod 600 "$INSTALL_DIR/.env"
     echo -e "${GREEN}[✓] Configuration written with strict permissions (chmod 600).${NC}"
 else
@@ -456,14 +541,22 @@ else
     SERVER_IP=$(curl -s -m 4 -4 https://api.ipify.org 2>/dev/null || curl -s -m 4 -4 https://ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')
 fi
 
-# Ensure SQLite file exists with proper permissions
+# Ensure SQLite file and sensitive config/data files have strict permissions
+if [ -f "$INSTALL_DIR/.env" ]; then
+    chmod 600 "$INSTALL_DIR/.env"
+fi
+mkdir -p "$INSTALL_DIR/data"
+chmod 700 "$INSTALL_DIR/data"
+if [ -f "$INSTALL_DIR/data/system_settings.json" ]; then
+    chmod 600 "$INSTALL_DIR/data/system_settings.json"
+fi
 if [ -d "$INSTALL_DIR/vpn_private.db" ]; then
     rm -rf "$INSTALL_DIR/vpn_private.db"
     touch "$INSTALL_DIR/vpn_private.db"
 elif [ ! -f "$INSTALL_DIR/vpn_private.db" ]; then
     touch "$INSTALL_DIR/vpn_private.db"
 fi
-chmod 644 "$INSTALL_DIR/vpn_private.db"
+chmod 600 "$INSTALL_DIR/vpn_private.db"
 
 # ---------------------------------------------------------------------
 # 9. Docker Network Setup
@@ -516,29 +609,32 @@ echo -e "${GREEN}[✓] Database schema and core settings initialized successfull
 
 # Explicitly synchronize configured Web Admin credentials into database table only when requested or on fresh install
 if ([ "$EXISTING_ENV" = false ] || [ "$RECONFIGURE" = true ] || [[ "$change_admin_creds" =~ ^[yY]$ ]]) && [ -n "$CFG_WEB_USER" ] && [ -n "$CFG_WEB_PASS" ]; then
-    $DC exec -T vpn-api python -c "
+    $DC exec -T -e CFG_WEB_USER="$CFG_WEB_USER" -e CFG_WEB_PASS="$CFG_WEB_PASS" vpn-api python - <<'PY' 2>/dev/null || true
 import asyncio
+import os
 import bcrypt
 from app.services.settings_service import SettingsService
 from app.api.routes.admin import security_store
 
 async def main():
-    await SettingsService.set_value('ADMIN_WEB_USERNAME', '$CFG_WEB_USER')
-    await SettingsService.set_value('ADMIN_WEB_PASSWORD', '$CFG_WEB_PASS')
+    web_user = os.environ.get("CFG_WEB_USER", "")
+    web_pass = os.environ.get("CFG_WEB_PASS", "")
+    await SettingsService.set_value("ADMIN_WEB_USERNAME", web_user)
+    await SettingsService.set_value("ADMIN_WEB_PASSWORD", "")
     try:
-        pw_hash = bcrypt.hashpw(b'''$CFG_WEB_PASS''', bcrypt.gensalt()).decode('utf-8')
-        await SettingsService.set_value('ADMIN_WEB_PASSWORD_HASH', pw_hash)
+        pw_hash = bcrypt.hashpw(web_pass.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        await SettingsService.set_value("ADMIN_WEB_PASSWORD_HASH", pw_hash)
     except Exception:
         pass
-    if hasattr(security_store, 'clear_all_blocks'):
+    if hasattr(security_store, "clear_all_blocks"):
         security_store.clear_all_blocks()
     else:
-        getattr(security_store, '_failed_attempts', {}).clear()
-        getattr(security_store, '_blocked_ips', {}).clear()
-    print('  [✓] Web Admin credentials successfully synchronized into database.')
+        getattr(security_store, "_failed_attempts", {}).clear()
+        getattr(security_store, "_blocked_ips", {}).clear()
+    print("  [✓] Web Admin credentials successfully synchronized into database.")
 
 asyncio.run(main())
-" 2>/dev/null || true
+PY
 fi
 
 # ---------------------------------------------------------------------

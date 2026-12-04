@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.api.auth import get_current_admin
+from app.api.routes.admin import _require_super_admin
 from app.database.models.user import User
 from app.modules.windscribe.service import WindscribeSyncService
 
@@ -38,6 +39,7 @@ async def windscribe_import_config(
     Import and validate a Windscribe WireGuard config (.conf or JSON),
     saving keys to the database and runtime configuration.
     """
+    _require_super_admin(admin)
     return WindscribeSyncService.import_wireguard_config(req.config_text)
 
 
@@ -49,6 +51,7 @@ async def windscribe_auto_detect(
     Auto-detect active Windscribe WireGuard keys from existing Xray configurations
     (such as WG-SW-GEMINI) and persist to database.
     """
+    _require_super_admin(admin)
     return WindscribeSyncService.auto_detect_wireguard_keys()
 
 
@@ -79,6 +82,7 @@ async def windscribe_login(
     Authenticate platform admin with Windscribe API.
     If 2FA is required and otp_code is omitted, returns status='2fa_required'.
     """
+    _require_super_admin(admin)
     return WindscribeSyncService.login(
         username=req.username,
         password=req.password,
@@ -94,6 +98,7 @@ async def windscribe_verify_2fa(
     """
     Verify Windscribe 2FA/OTP challenge and finalize session authentication.
     """
+    _require_super_admin(admin)
     username = req.username
     password = req.password
 
@@ -122,6 +127,7 @@ async def windscribe_sync(
     """
     Trigger asynchronous background sync of Windscribe WireGuard candidate nodes.
     """
+    _require_super_admin(admin)
     return WindscribeSyncService.start_background_sync()
 
 

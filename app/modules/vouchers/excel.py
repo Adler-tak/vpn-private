@@ -161,6 +161,21 @@ def parse_vouchers_from_bytes(file_bytes: bytes, filename: str) -> List[Dict[str
     return vouchers
 
 
+_EXCEL_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_excel_cell(value: Any) -> Any:
+    """Neutralize Excel/CSV formula injection by prefixing dangerous string values with a single quote."""
+    if not isinstance(value, str):
+        return value
+    if value == "-":
+        return value
+    stripped = value.lstrip()
+    if value.startswith(_EXCEL_FORMULA_PREFIXES) or stripped.startswith(("=", "+", "-", "@")):
+        return f"'{value}"
+    return value
+
+
 def export_unused_vouchers_excel(vouchers_data: List[Dict[str, Any]]) -> bytes:
     """Generate Excel (.xlsx) of unused vouchers with duration, username, password."""
     import openpyxl
@@ -195,9 +210,9 @@ def export_unused_vouchers_excel(vouchers_data: List[Dict[str, Any]]) -> bytes:
     for r_idx, v in enumerate(vouchers_data, start=2):
         row_values = [
             v.get("duration_months") or 1,
-            v.get("username") or "-",
-            v.get("password") or "-",
-            v.get("code") or "-",
+            _sanitize_excel_cell(v.get("username") or "-"),
+            _sanitize_excel_cell(v.get("password") or "-"),
+            _sanitize_excel_cell(v.get("code") or "-"),
             v.get("duration_days") or 30,
         ]
         ws.append(row_values)

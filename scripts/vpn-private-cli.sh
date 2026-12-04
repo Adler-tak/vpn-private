@@ -549,6 +549,7 @@ manage_web_base_path() {
     echo "WEB_BASE_PATH=$new_path" >> "$tmp_env"
     cat "$tmp_env" > "$env_file"
     rm -f "$tmp_env"
+    chmod 600 "$env_file"
 
     if [ -z "$new_path" ]; then
         echo -e "${GREEN}[OK] Web Base Path reset to default (/admin).${NC}"

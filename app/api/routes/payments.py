@@ -1,11 +1,12 @@
 """Payment webhook and callback routes for Zarinpal, SEP (Saman), and IDPay."""
 from decimal import Decimal, InvalidOperation
 import html
+import json
 import logging
 import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, Request, Form
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
@@ -48,7 +49,7 @@ async def _is_reference_used(db: AsyncSession, reference_id: str, exclude_paymen
 def _get_bot_return_link() -> str:
     try:
         from app.services.settings_service import get_effective_bot_username_sync
-        u = get_effective_bot_username_sync()
+        u = (get_effective_bot_username_sync() or "").strip().lstrip("@")
         if u:
             return f"https://t.me/{u}"
     except Exception:
@@ -58,6 +59,8 @@ def _get_bot_return_link() -> str:
 
 async def _handle_payment_success_notification(db: AsyncSession, payment: Payment, subscription, ref_id: str, provider_name: str):
     """Notify user via Telegram Bot about approved subscription or wallet credit."""
+    if getattr(payment, "_already_approved", False) or getattr(subscription, "_already_approved", False):
+        return
     bot = None
     try:
         user = await db.get(User, payment.user_id)
@@ -130,8 +133,6 @@ async def zarinpal_callback(
         )
 
     if Status.upper() != "OK":
-        payment.status = PaymentStatus.REJECTED
-        await db.commit()
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>پرداخت توسط کاربر لغو شد یا ناموفق بود.</h2>"
@@ -165,23 +166,34 @@ async def zarinpal_callback(
             f"</body></html>"
         )
 
+    z_ref = verify_res.reference_id or getattr(verify_res, "ref_id", None)
+    if await _is_reference_used(db, z_ref, exclude_payment_id=payment.id):
+        return HTMLResponse(
+            "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+            "<h2 style='color:red;'>خطا: این شماره تراکنش زرین‌پال قبلاً برای سفارش دیگری ثبت شده است.</h2>"
+            "</body></html>",
+            status_code=400,
+        )
+
     order_service = OrderService(db)
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
-        reference_id=verify_res.reference_id,
+        reference_id=z_ref,
+        final_reference_id=z_ref,
         admin_notes="Zarinpal Online Verification",
         gateway_verified=True,
     )
     await db.commit()
 
-    await _handle_payment_success_notification(
-        db, payment, subscription, verify_res.reference_id, "زرین‌پال"
-    )
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(
+            db, payment, subscription, z_ref, "زرین‌پال"
+        )
 
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
         "<h2 style='color:green;'>✅ پرداخت با موفقیت انجام شد و سرویس شما فعال گردید!</h2>"
-        f"<p>شماره تراکنش: <b>{_esc(verify_res.reference_id)}</b></p>"
+        f"<p>شماره تراکنش: <b>{_esc(z_ref)}</b></p>"
         "<p>اطلاعات کانفیگ به ربات تلگرام شما ارسال شد. لطفاً به تلگرام بازگردید.</p>"
         "</body></html>"
     )
@@ -196,6 +208,11 @@ async def sep_pay_redirect(payment_id: uuid.UUID, db: AsyncSession = Depends(get
     payment = await db.get(Payment, payment_id)
     if not payment or not payment.tracking_code:
         return HTMLResponse("<h2>خطا: اطلاعات پرداخت معتبر نیست.</h2>", status_code=404)
+    if payment.status != PaymentStatus.PENDING:
+        return HTMLResponse(
+            "<h2>خطا: این پرداخت قبلاً پردازش شده یا دیگر در وضعیت انتظار نیست.</h2>",
+            status_code=400,
+        )
 
     token = ""
     notes = (payment.admin_notes or "").strip()
@@ -286,8 +303,6 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
 
     is_customer_ok = state == "OK" or status in ("2", "0")
     if not is_customer_ok or not ref_num:
-        payment.status = PaymentStatus.REJECTED
-        await db.commit()
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>پرداخت در درگاه سامان لغو شد یا ناموفق بود.</h2>"
@@ -296,7 +311,7 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
         )
 
     # Reject replay of an already-used SEP RefNum
-    if await _is_reference_used(db, ref_num, payment.id):
+    if await _is_reference_used(db, ref_num, exclude_payment_id=payment.id):
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>خطا: این شماره مرجع (RefNum) قبلاً برای تراکنش دیگری ثبت شده است.</h2>"
@@ -329,6 +344,7 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
         ref_num=ref_num,
         amount_irr=payment.amount_irr,
         terminal_id=term_id,
+        expected_res_num=payment.tracking_code,
     )
 
     if not verify_res.success:
@@ -342,7 +358,7 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
         )
 
     final_ref = verify_res.reference_id or ref_num
-    if await _is_reference_used(db, final_ref, payment.id):
+    if await _is_reference_used(db, final_ref, exclude_payment_id=payment.id):
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>خطا: این شماره مرجع قبلاً استفاده شده است.</h2>"
@@ -354,14 +370,16 @@ async def sep_callback(request: Request, db: AsyncSession = Depends(get_db)):
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
         reference_id=final_ref,
+        final_reference_id=final_ref,
         admin_notes="SEP Saman Online Verification",
         gateway_verified=True,
     )
     await db.commit()
 
-    await _handle_payment_success_notification(
-        db, payment, subscription, final_ref, "سامان (SEP)"
-    )
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(
+            db, payment, subscription, final_ref, "سامان (SEP)"
+        )
 
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
@@ -429,8 +447,6 @@ async def idpay_callback(request: Request, db: AsyncSession = Depends(get_db)):
         )
 
     if status not in ("10", "100", "101"):
-        payment.status = PaymentStatus.REJECTED
-        await db.commit()
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             f"<h2 style='color:red;'>پرداخت در درگاه آیدی پی لغو شد یا ناموفق بود (کد: {_esc(status)}).</h2>"
@@ -496,14 +512,16 @@ async def idpay_callback(request: Request, db: AsyncSession = Depends(get_db)):
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
         reference_id=final_ref,
+        final_reference_id=final_ref,
         admin_notes="IDPay Online Verification",
         gateway_verified=True,
     )
     await db.commit()
 
-    await _handle_payment_success_notification(
-        db, payment, subscription, final_ref, "آیدی پی (IDPay)"
-    )
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(
+            db, payment, subscription, final_ref, "آیدی پی (IDPay)"
+        )
 
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
@@ -627,13 +645,15 @@ async def perfect_money_callback(request: Request, db: AsyncSession = Depends(ge
                 subscription = await order_service.approve_and_provision_order(
                     payment_id=payment.id,
                     reference_id=ref_id,
+                    final_reference_id=ref_id,
                     admin_notes="Perfect Money SCI Callback Verification",
                     gateway_verified=True,
                 )
                 await db.commit()
-                await _handle_payment_success_notification(
-                    db, payment, subscription, ref_id, "پرفکت مانی (Perfect Money)"
-                )
+                if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+                    await _handle_payment_success_notification(
+                        db, payment, subscription, ref_id, "پرفکت مانی (Perfect Money)"
+                    )
                 return HTMLResponse(
                     "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
                     "<h2 style='color:green;'>✅ پرداخت با موفقیت تایید و سرویس شما فعال گردید!</h2>"
@@ -715,14 +735,16 @@ async def perfect_money_status_ipn(request: Request, db: AsyncSession = Depends(
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
         reference_id=batch_num,
+        final_reference_id=batch_num,
         admin_notes="Perfect Money IPN Webhook Verification",
         gateway_verified=True,
     )
     await db.commit()
 
-    await _handle_payment_success_notification(
-        db, payment, subscription, batch_num, "پرفکت مانی (Perfect Money)"
-    )
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(
+            db, payment, subscription, batch_num, "پرفکت مانی (Perfect Money)"
+        )
     return {"status": "ok", "batch": batch_num}
 
 
@@ -740,12 +762,6 @@ async def stripe_callback(request: Request, db: AsyncSession = Depends(get_db)):
     canceled = str(params.get("canceled") or "").strip()
 
     if canceled == "1":
-        if tracking_code:
-            p_res = await db.execute(select(Payment).where(Payment.tracking_code == tracking_code))
-            p_obj = p_res.scalar_one_or_none()
-            if p_obj and p_obj.status == PaymentStatus.PENDING:
-                p_obj.status = PaymentStatus.REJECTED
-                await db.commit()
         return HTMLResponse(
             "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
             "<h2 style='color:red;'>پرداخت در درگاه استرایپ (Stripe) لغو شد.</h2>"
@@ -839,14 +855,16 @@ async def stripe_callback(request: Request, db: AsyncSession = Depends(get_db)):
     subscription = await order_service.approve_and_provision_order(
         payment_id=payment.id,
         reference_id=final_ref,
+        final_reference_id=final_ref,
         admin_notes="Stripe Checkout Online Verification",
         gateway_verified=True,
     )
     await db.commit()
 
-    await _handle_payment_success_notification(
-        db, payment, subscription, final_ref, "درگاه بین‌المللی استرایپ (Stripe)"
-    )
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(
+            db, payment, subscription, final_ref, "درگاه بین‌المللی استرایپ (Stripe)"
+        )
 
     return HTMLResponse(
         "<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
@@ -855,4 +873,214 @@ async def stripe_callback(request: Request, db: AsyncSession = Depends(get_db)):
         "<p>اطلاعات اتصال به ربات تلگرام شما ارسال شد. لطفاً به تلگرام بازگردید.</p>"
         "</body></html>"
     )
+
+
+@router.post("/stripe/webhook")
+async def stripe_webhook(request: Request, db: AsyncSession = Depends(get_db)):
+    """Server-to-server Stripe webhook verifying HMAC-SHA256 Stripe-Signature and fulfilling checkout.session.completed."""
+    from app.integrations.payments.stripe_gw import StripeGateway
+
+    sig_header = (
+        request.headers.get("Stripe-Signature")
+        or request.headers.get("stripe-signature")
+        or ""
+    ).strip()
+    if not sig_header:
+        return JSONResponse(
+            {"status": "error", "message": "Missing Stripe-Signature header"},
+            status_code=400,
+        )
+
+    raw_body = await request.body()
+    if not raw_body:
+        return JSONResponse(
+            {"status": "error", "message": "Empty webhook payload"},
+            status_code=400,
+        )
+
+    # Collect trusted server-side webhook secrets from active/configured Stripe gateways and settings
+    candidate_secrets: list[str] = []
+    env_wh_secret = str(getattr(settings, "STRIPE_WEBHOOK_SECRET", "") or "").strip()
+    if env_wh_secret:
+        candidate_secrets.append(env_wh_secret)
+
+    gw_rows_res = await db.execute(
+        select(PaymentGateway).where(PaymentGateway.provider == "stripe")
+    )
+    for gw_row in gw_rows_res.scalars().all():
+        wh_sec = str(gw_row.config_dict.get("webhook_secret") or "").strip()
+        if wh_sec and wh_sec not in candidate_secrets:
+            candidate_secrets.append(wh_sec)
+
+    if not candidate_secrets:
+        logger.error("Stripe webhook rejected: STRIPE_WEBHOOK_SECRET is not configured.")
+        return JSONResponse(
+            {"status": "error", "message": "Stripe webhook secret not configured"},
+            status_code=400,
+        )
+
+    verifier_gw = StripeGateway()
+    verified_secret: Optional[str] = None
+    for sec in candidate_secrets:
+        if verifier_gw.verify_webhook_signature(
+            payload=raw_body,
+            sig_header=sig_header,
+            webhook_secret=sec,
+            tolerance=StripeGateway.WEBHOOK_TOLERANCE_SECONDS,
+        ):
+            verified_secret = sec
+            break
+
+    if not verified_secret:
+        logger.warning("Stripe webhook rejected: invalid HMAC-SHA256 Stripe-Signature or expired timestamp.")
+        return JSONResponse(
+            {"status": "error", "message": "Invalid Stripe-Signature"},
+            status_code=400,
+        )
+
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+        if not isinstance(event, dict):
+            raise ValueError("Webhook payload must be a JSON object")
+    except Exception:
+        return JSONResponse(
+            {"status": "error", "message": "Invalid JSON payload"},
+            status_code=400,
+        )
+
+    event_type = str(event.get("type") or "").strip()
+    if event_type != "checkout.session.completed":
+        return {"status": "ignored", "type": event_type}
+
+    data_wrapper = event.get("data") if isinstance(event.get("data"), dict) else {}
+    session_obj = data_wrapper.get("object") if isinstance(data_wrapper.get("object"), dict) else {}
+    session_id = str(session_obj.get("id") or "").strip()
+    session_meta = session_obj.get("metadata") if isinstance(session_obj.get("metadata"), dict) else {}
+    meta_payment_id = str(session_meta.get("payment_id") or "").strip()
+    tracking_code = str(
+        session_meta.get("tracking_code") or session_obj.get("client_reference_id") or ""
+    ).strip()
+
+    lookup_clauses = []
+    if meta_payment_id:
+        try:
+            lookup_clauses.append(Payment.id == uuid.UUID(meta_payment_id))
+        except ValueError:
+            return JSONResponse(
+                {"status": "error", "message": "Invalid metadata.payment_id"},
+                status_code=400,
+            )
+    if tracking_code:
+        lookup_clauses.append(Payment.tracking_code == tracking_code)
+    if session_id:
+        lookup_clauses.append(Payment.reference_id == session_id)
+        lookup_clauses.append(Payment.tracking_code == session_id)
+
+    if not lookup_clauses:
+        return JSONResponse(
+            {"status": "error", "message": "Missing session/payment identifiers"},
+            status_code=400,
+        )
+
+    payment_res = await db.execute(select(Payment).where(or_(*lookup_clauses)))
+    payment = payment_res.scalars().first()
+    if not payment:
+        return JSONResponse(
+            {"status": "error", "message": "Payment not found"},
+            status_code=404,
+        )
+
+    # Resolve payment-specific gateway config and enforce its dedicated webhook_secret if configured
+    secret_key = None
+    currency = None
+    rate = None
+    gw_wh_secret = None
+    if payment.gateway_id:
+        gw = await db.get(PaymentGateway, payment.gateway_id)
+        if gw:
+            cfg = gw.config_dict
+            secret_key = cfg.get("secret_key")
+            currency = cfg.get("currency") or None
+            rate = int(cfg.get("exchange_rate")) if cfg.get("exchange_rate") else None
+            gw_wh_secret = str(cfg.get("webhook_secret") or "").strip() or None
+
+    gateway = StripeGateway(
+        secret_key=secret_key,
+        currency=currency,
+        exchange_rate_toman=rate,
+        webhook_secret=gw_wh_secret,
+    )
+    if gw_wh_secret and gw_wh_secret != verified_secret:
+        if not gateway.verify_webhook_signature(
+            payload=raw_body,
+            sig_header=sig_header,
+            webhook_secret=gw_wh_secret,
+            tolerance=StripeGateway.WEBHOOK_TOLERANCE_SECONDS,
+        ):
+            return JSONResponse(
+                {"status": "error", "message": "Webhook signature mismatch for payment gateway"},
+                status_code=400,
+            )
+
+    if payment.status == PaymentStatus.PAID:
+        return {"status": "ok", "message": "Already processed"}
+
+    if payment.reference_id and session_id and payment.reference_id != session_id:
+        return JSONResponse(
+            {"status": "error", "message": "Session ID does not match payment record"},
+            status_code=400,
+        )
+
+    auth_to_verify = payment.reference_id or session_id or payment.tracking_code
+
+    # Verify server-to-server if API secret_key is configured and payload lacks full amount/currency,
+    # otherwise validate the cryptographically signed session object (and server-to-server if mocked/configured).
+    if gateway.secret_key and ("amount_total" not in session_obj or "currency" not in session_obj):
+        verify_res = await gateway.verify_payment(
+            authority=auth_to_verify,
+            amount_irr=payment.amount_irr,
+            expected_payment_id=str(payment.id),
+            expected_tracking_code=payment.tracking_code,
+        )
+    else:
+        verify_res = gateway.validate_session_data(
+            data=session_obj,
+            amount_irr=payment.amount_irr,
+            expected_payment_id=str(payment.id) if meta_payment_id else None,
+            expected_tracking_code=payment.tracking_code if tracking_code else None,
+        )
+
+    if not verify_res.success:
+        return JSONResponse(
+            {"status": "error", "message": verify_res.error_message or "Verification failed"},
+            status_code=400,
+        )
+
+    final_ref = str(verify_res.reference_id or session_id or auth_to_verify).strip()
+    if (
+        await _is_reference_used(db, final_ref, exclude_payment_id=payment.id)
+        or (session_id and await _is_reference_used(db, session_id, exclude_payment_id=payment.id))
+    ):
+        return JSONResponse(
+            {"status": "error", "message": "Duplicate Stripe payment reference"},
+            status_code=400,
+        )
+
+    order_service = OrderService(db)
+    subscription = await order_service.approve_and_provision_order(
+        payment_id=payment.id,
+        reference_id=final_ref,
+        final_reference_id=final_ref,
+        admin_notes="Stripe Webhook Verification",
+        gateway_verified=True,
+    )
+    await db.commit()
+
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(
+            db, payment, subscription, final_ref, "درگاه بین‌المللی استرایپ (Stripe)"
+        )
+
+    return {"status": "ok", "reference_id": final_ref}
+
 
