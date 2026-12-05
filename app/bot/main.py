@@ -10,6 +10,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from app.core.config import settings
 from app.bot.middlewares.auth import UserAuthMiddleware
 from app.bot.middlewares.channel_lock import MandatoryChannelJoinMiddleware
+from app.bot.middlewares.maintenance import MaintenanceMiddleware
 from app.bot.handlers import start, purchase, services, wallet, referral, support, admin, voucher
 
 logger = logging.getLogger(__name__)
@@ -149,6 +150,8 @@ def create_dispatcher() -> Dispatcher:
     # Mandatory Channel Join Enforcement
     dp.message.middleware(MandatoryChannelJoinMiddleware())
     dp.callback_query.middleware(MandatoryChannelJoinMiddleware())
+    dp.message.middleware(MaintenanceMiddleware())
+    dp.callback_query.middleware(MaintenanceMiddleware())
 
     # Register Routers
     dp.include_router(start.router)

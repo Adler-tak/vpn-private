@@ -168,14 +168,14 @@
   // handlers are untouched. [key, label, child indexes]; unlisted children stay visible.
   // If the child count no longer matches, the view is left as a single page.
   var VIEW_TABS = {
-    settings: { count: 8, tabs: [['trial', 'اکانت تست', [0]], ['health', 'مانیتورینگ سلامت', [1]], ['payments', 'روش‌های پرداخت', [2]],
+    settings: { count: 9, tabs: [['general', 'عمومی', [8]], ['trial', 'اکانت تست', [0]], ['health', 'مانیتورینگ سلامت', [1]], ['payments', 'روش‌های پرداخت', [2]],
       ['webpath', 'مسیر وب‌پنل', [3]], ['security', 'امنیت و ۲FA', [4]], ['bots', 'ربات‌ها', [5]], ['admins', 'ادمین‌های ربات', [6]], ['broadcast', 'پیام همگانی', [7]]] },
     'telegram-bot': { inner: true, count: 6, tabs: [['bots', 'ربات‌ها', [2, 4]], ['proxy', 'پروکسی', [3]], ['texts', 'متون ربات', [5]]] },
     'flash-sale': { inner: true, count: 3, tabs: [['flash', 'تخفیف صاعقه‌ای', [0]], ['winback', 'بازگشت مشتری', [1]], ['downtime', 'جبران قطعی', [2]]] },
     'payment-gateways': { inner: true, count: 11, tabs: [['cards', 'کارت به کارت', [3]], ['crypto', 'رمزارز', [4]], ['online', 'درگاه‌های آنلاین', [5, 6, 7, 8]], ['wallet', 'قوانین کیف پول', [9]]] },
     servers: { count: 9, tabs: [['panels', 'پنل‌ها و همگام‌سازی', [0]], ['matrix', 'ماتریس لوکیشن‌ها', [1]], ['nodes', 'سرورها', [2, 3, 4, 5, 6, 8]], ['backups', 'پشتیبان‌ها', [7]]] },
     subscriptions: { count: 4, tabs: [['panel', 'همه کانفیگ‌های پنل‌ها', [3]], ['managed', 'سرویس‌های سامانه', [0, 1, 2]]] },
-    products: { count: 3, tabs: [['plans', 'پلن‌ها', [0, 1]], ['coupons', 'کدهای تخفیف', [2]]] }
+    products: { count: 4, tabs: [['plans', 'پلن‌ها', [0, 1]], ['coupons', 'کدهای تخفیف', [2]], ['rate', 'نرخ دلار', [3]]] }
   };
 
   function buildSubTabs(name) {
@@ -209,7 +209,8 @@
       box.classList.add('subtab-single');
       box.parentNode.insertBefore(bar, box);
     } else {
-      box.insertBefore(bar, panes[conf.tabs[0][2][0]]);
+      // above the first tabbed block, whatever order the tabs are listed in
+      box.insertBefore(bar, panes[Math.min.apply(null, conf.tabs.map(function (t) { return Math.min.apply(null, t[2]); }))]);
     }
     var saved = null;
     try { saved = sessionStorage.getItem(storeKey); } catch (e) {}

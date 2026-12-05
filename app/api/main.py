@@ -81,6 +81,25 @@ async def _background_inbound_sync_loop():
         await asyncio.sleep(86400)
 
 
+async def _background_usd_rate_loop():
+    """In online mode, refresh the USD rate hourly and reprice USD-based plans."""
+    from app.database.session import AsyncSessionLocal
+    from app.services import pricing_service
+
+    await asyncio.sleep(30)
+    while True:
+        try:
+            if (await pricing_service.get_config())["mode"] == "auto":
+                await pricing_service.refresh_auto_rate()
+                async with AsyncSessionLocal() as session:
+                    await pricing_service.apply_usd_prices(session)
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.warning(f"USD rate refresh skipped: {e}")
+        await asyncio.sleep(3600)
+
+
 async def _background_winback_loop():
     """Periodically execute win-back campaign checks every 2 hours."""
     from app.services.winback_service import WinbackService
@@ -238,6 +257,7 @@ async def lifespan(app: FastAPI):
     expiration_task = asyncio.create_task(_background_expiration_check_loop())
     inbound_sync_task = asyncio.create_task(_background_inbound_sync_loop())
     winback_task = asyncio.create_task(_background_winback_loop())
+    usd_rate_task = asyncio.create_task(_background_usd_rate_loop())
     smart_task = asyncio.create_task(_background_smart_maintenance_loop())
     panel_health_task = asyncio.create_task(_background_panel_health_loop())
     yield
@@ -245,10 +265,11 @@ async def lifespan(app: FastAPI):
     expiration_task.cancel()
     inbound_sync_task.cancel()
     winback_task.cancel()
+    usd_rate_task.cancel()
     smart_task.cancel()
     panel_health_task.cancel()
     try:
-        await asyncio.gather(sync_task, expiration_task, inbound_sync_task, winback_task, smart_task, panel_health_task, return_exceptions=True)
+        await asyncio.gather(usd_rate_task, sync_task, expiration_task, inbound_sync_task, winback_task, smart_task, panel_health_task, return_exceptions=True)
     except asyncio.CancelledError:
         pass
     logger.info("Shutting down VPN Private API Service...")
@@ -310,7 +331,9 @@ def _inline_admin_ui(admin_html: Path) -> str:
     html = admin_html.read_text(encoding="utf-8")
     static_dir = admin_html.parent
     css = (static_dir / "admin_theme.css").read_text(encoding="utf-8")
-    script = (static_dir / "admin_ui.js").read_text(encoding="utf-8")
+    script = chr(10).join(
+        (static_dir / name).read_text(encoding="utf-8") for name in ("admin_ui.js", "admin_extra.js")
+    )
     dictionary = (static_dir / "admin_i18n_en.json").read_text(encoding="utf-8").replace("</", "<\\/")
     bundle = (
         f"<style>\n{css}</style>\n"

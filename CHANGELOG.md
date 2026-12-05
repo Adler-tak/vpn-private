@@ -3,6 +3,11 @@
 ## v3.12 (unreleased) - admin panel redesign
 
 ### Added
+- Stat cards, server health, sidebar counters, global search and user role filter in the admin panel.
+- Services: limited/banned filters, bulk actions, detail drawer (bottom sheet on phones); new-users line on the sales chart.
+- General settings: panel brand name and maintenance mode (blocks purchases, renewals and gift cards for customers).
+- Plans can be priced in USD; the Toman price follows a manual rate or the official Bonbast API (new "USD rate" tab under Packages).
+- Fix: gift card purchase in the bot now reports failures in the chat and falls back to plain text if the card message cannot be sent.
 - Fix: "today" and "last 30 days" sales figures use the same Iran-time windows as the chart filter.
 - Sales chart range filter: today, yesterday, last week, last month, all time (Iran time).
 - Panel configs table: attached inbounds show as one chip plus a "+N" popover.

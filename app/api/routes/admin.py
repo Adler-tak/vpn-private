@@ -65,6 +65,7 @@ from app.core.totp import (
 )
 
 from app.integrations.factory import get_panel_adapter, get_panel_client
+from app.services import insights_service, maintenance, pricing_service
 from app.services.sales_range import RANGES, bucket_sales
 from app.integrations.xui.inventory import base_email, collect_clients
 from app.integrations.xui.client import ThreeXUIClient
@@ -345,6 +346,14 @@ class ProductUpdateRequest(BaseModel):
     location_mode: Optional[str] = None
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
+    price_usd: Optional[float] = Field(None, ge=0, le=100000, description="> 0: price follows the USD rate")
+
+
+class UsdRateRequest(BaseModel):
+    mode: str = "manual"
+    manual_rate: Optional[int] = Field(None, ge=0)
+    api_username: Optional[str] = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_.-]*$")
+    api_key: Optional[str] = Field(None, max_length=256)
 
 
 class ProductCreateRequest(BaseModel):
@@ -357,6 +366,7 @@ class ProductCreateRequest(BaseModel):
     location_mode: str = "all"
     is_active: bool = True
     sort_order: int = 0
+    price_usd: Optional[float] = Field(None, ge=0, le=100000)
 
 
 class QuickCreateSubscriptionRequest(BaseModel):
@@ -1617,6 +1627,50 @@ async def get_system_hardware_stats(
     }
 
 
+@router.get("/insights")
+async def get_insights(
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Figures for the stat cards and sidebar badges."""
+    return await insights_service.collect(db)
+
+
+class StoreSettingsRequest(BaseModel):
+    maintenance_mode: Optional[bool] = None
+    brand_name: Optional[str] = Field(None, max_length=40)
+
+
+@router.get("/store-settings")
+async def get_store_settings(admin: User = Depends(get_current_admin)):
+    return {
+        "maintenance_mode": await maintenance.is_on(),
+        "brand_name": await SettingsService.get_value_async("BRAND_NAME", "") or "VPN Private",
+    }
+
+
+@router.post("/store-settings")
+async def save_store_settings(
+    req: StoreSettingsRequest,
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if req.maintenance_mode is not None:
+        await SettingsService.set_value("MAINTENANCE_MODE", req.maintenance_mode, category="general")
+    if req.brand_name is not None:
+        await SettingsService.set_value("BRAND_NAME", req.brand_name.strip(), category="general")
+    await record_audit(
+        db,
+        action="STORE_SETTINGS_UPDATED",
+        details=f"maintenance_mode={req.maintenance_mode} brand_changed={req.brand_name is not None}",
+        actor_id=admin.telegram_id,
+        target_type="Settings",
+        target_id="store",
+    )
+    await db.commit()
+    return await get_store_settings(admin)
+
+
 @router.get("/analytics/finance")
 async def get_financial_analytics(
     range_key: Optional[str] = Query(None, alias="range", description="today|yesterday|week|month|all"),
@@ -1701,6 +1755,10 @@ async def get_financial_analytics(
     range_sales = None
     if range_key in RANGES:
         range_sales = bucket_sales(range_key, paid)
+        joined = (await db.execute(select(User.created_at))).scalars().all()
+        counts = {r["date"]: r["orders_count"] for r in bucket_sales(range_key, [(10, at) for at in joined])}
+        for row in range_sales:
+            row["new_users"] = counts.get(row["date"], 0)
 
     return {
         "range": range_key if range_sales is not None else None,
@@ -2854,6 +2912,8 @@ async def list_subscriptions(
             "remaining_gb": rem_gb,
             "is_unlimited": is_unlimited,
             "status": s.status,
+            "user_id": str(s.user_id),
+            "user_banned": bool(s.user and s.user.is_banned),
             "expires_at": s.expires_at.strftime("%Y-%m-%d %H:%M") if s.expires_at else "نامحدود",
             "plan_name": plan_name,
             "locations_count": locations_count,
@@ -5696,16 +5756,57 @@ async def list_available_locations(
 # -------------------------------------------------------------
 # 8. Products and Plans Management
 # -------------------------------------------------------------
+async def _usd_to_toman(usd: float) -> int:
+    rate = (await pricing_service.get_config())["effective_rate"]
+    if rate < pricing_service.MIN_RATE:
+        raise HTTPException(status_code=400, detail="اول نرخ دلار را در تب «نرخ دلار» تنظیم کنید.")
+    return pricing_service.toman_price(usd, rate)
+
+
+@router.get("/pricing/usd")
+async def get_usd_pricing(admin: User = Depends(get_current_admin)):
+    return await pricing_service.get_config()
+
+
+@router.post("/pricing/usd")
+async def save_usd_pricing(
+    req: UsdRateRequest,
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save the rate source, fetch the online rate if chosen, and reprice USD plans."""
+    try:
+        await pricing_service.save_config(req.mode, req.manual_rate, req.api_username, req.api_key)
+        if req.mode == "auto":
+            await pricing_service.refresh_auto_rate()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    updated = await pricing_service.apply_usd_prices(db)
+    config = await pricing_service.get_config()
+    await record_audit(
+        db,
+        action="USD_RATE_UPDATED",
+        details=f"USD rate mode={config['mode']} rate={config['effective_rate']} plans_repriced={updated}",
+        actor_id=admin.telegram_id,
+        target_type="Pricing",
+        target_id="usd",
+    )
+    await db.commit()
+    return {**config, "updated_plans": updated}
+
+
 @router.get("/products")
 async def list_products(
     admin: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ):
     products = (await db.execute(select(Product).order_by(Product.sort_order.asc(), Product.price_irr.asc()))).scalars().all()
+    usd_prices = await pricing_service.get_usd_prices()
     items = [
         {
             "id": str(p.id),
             "name": p.name,
+            "price_usd": usd_prices.get(str(p.id)),
             "traffic_gb": p.traffic_gb,
             "duration_days": p.duration_days,
             "price_toman": p.price_toman,
@@ -5727,10 +5828,13 @@ async def create_product(
     db: AsyncSession = Depends(get_db),
 ):
     traffic_bytes = int(req.traffic_gb * (1024**3)) if req.traffic_gb > 0 else 0
+    price_toman = req.price_toman
+    if req.price_usd:
+        price_toman = await _usd_to_toman(req.price_usd)
     p = Product(
         id=uuid.uuid4(),
         name=req.name.strip(),
-        price_irr=req.price_toman * 10,
+        price_irr=price_toman * 10,
         traffic_bytes=traffic_bytes,
         duration_days=req.duration_days,
         protocol=(req.protocol or "vless").lower().strip(),
@@ -5742,6 +5846,8 @@ async def create_product(
     db.add(p)
     await db.commit()
     await db.refresh(p)
+    if req.price_usd:
+        await pricing_service.set_usd_price(p.id, req.price_usd)
     return {
         "success": True,
         "message": f"تعرفه «{p.name}» با موفقیت افزوده شد.",
@@ -5773,7 +5879,9 @@ async def update_product(
 
     if req.name is not None:
         p.name = req.name.strip()
-    if req.price_toman is not None:
+    if req.price_usd:
+        p.price_irr = await _usd_to_toman(req.price_usd) * 10
+    elif req.price_toman is not None:
         p.price_irr = req.price_toman * 10
     if req.traffic_gb is not None:
         p.traffic_bytes = int(req.traffic_gb * (1024**3)) if req.traffic_gb > 0 else 0
@@ -5791,6 +5899,10 @@ async def update_product(
         p.sort_order = req.sort_order
 
     await db.commit()
+    if req.price_usd is not None:
+        await pricing_service.set_usd_price(p.id, req.price_usd)
+    elif req.price_toman is not None:
+        await pricing_service.set_usd_price(p.id, None)
     return {"success": True, "message": f"تعرفه «{p.name}» با موفقیت بروزرسانی شد."}
 
 

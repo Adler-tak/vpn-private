@@ -1194,6 +1194,8 @@
                 <button type="button" onclick="setSubStatusFilter('ALL')" id="btn-sub-filter-ALL" class="px-3 py-1 rounded-lg bg-indigo-600 text-white shadow-sm transition whitespace-nowrap">همه</button>
                 <button type="button" onclick="setSubStatusFilter('ACTIVE')" id="btn-sub-filter-ACTIVE" class="px-3 py-1 rounded-lg text-slate-400 hover:text-white transition whitespace-nowrap">🟢 فعال</button>
                 <button type="button" onclick="setSubStatusFilter('EXPIRED')" id="btn-sub-filter-EXPIRED" class="px-3 py-1 rounded-lg text-slate-400 hover:text-white transition whitespace-nowrap">🔴 منقضی/غیرفعال</button>
+                <button type="button" onclick="setSubStatusFilter('LIMITED')" id="btn-sub-filter-LIMITED" class="px-3 py-1 rounded-lg text-slate-400 hover:text-white transition whitespace-nowrap">حجم تمام‌شده</button>
+                <button type="button" onclick="setSubStatusFilter('BANNED')" id="btn-sub-filter-BANNED" class="px-3 py-1 rounded-lg text-slate-400 hover:text-white transition whitespace-nowrap">کاربر مسدود</button>
               </div>
             </div>
 
@@ -1630,6 +1632,31 @@
               </table>
             </div>
           </div>
+          <div id="usd-rate-card" class="p-5 rounded-2xl glass-card space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-sm font-bold text-white">نرخ دلار برای پلن‌های دلاری</h3>
+              <div><span class="text-slate-400">نرخ فعال: </span><span id="usd-current" class="font-bold text-emerald-400"></span></div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-slate-300 mb-1">منبع نرخ:</label>
+                <select id="usd-mode" onchange="syncUsdMode()" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                  <option value="manual">دستی</option>
+                  <option value="auto">آنلاین از Bonbast</option>
+                </select>
+              </div>
+              <div id="usd-manual-box">
+                <label class="block text-slate-300 mb-1">قیمت هر دلار (تومان):</label>
+                <input type="number" id="usd-manual-rate" min="1000" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white">
+              </div>
+              <div id="usd-auto-box" class="hidden space-y-2">
+                <input type="text" id="usd-api-username" autocomplete="off" placeholder="نام کاربری API" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                <input type="password" id="usd-api-key" autocomplete="new-password" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                <p class="text-slate-500">دریافت خودکار از API رسمی سایت Bonbast انجام می‌شود که اشتراک پولی دارد.</p>
+              </div>
+            </div>
+            <button type="button" id="btn-save-usd" onclick="saveUsdPricing()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">ذخیره و به‌روزرسانی قیمت‌ها</button>
+          </div>
         </div>
 
         <!-- ============================================== -->
@@ -2021,6 +2048,17 @@
             </button>
           </div>
 
+          <div id="store-settings-card" class="p-6 rounded-2xl glass-card space-y-4 text-xs">
+            <h3 class="text-sm font-bold text-white">تنظیمات عمومی فروشگاه</h3>
+            <div>
+              <label class="block text-slate-300 mb-1">نام برند در پنل:</label>
+              <input type="text" id="store-brand" maxlength="40" class="w-full sm:max-w-xs p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white">
+            </div>
+            <label class="flex items-center gap-2 text-slate-200"><input type="checkbox" id="store-maintenance"> <span>حالت تعمیرات (خرید، تمدید و کارت هدیه برای مشتریان متوقف می‌شود)</span></label>
+            <div class="text-slate-400">دامنه پنل: <span id="store-domain" class="text-white" dir="ltr" data-no-i18n></span></div>
+            <div class="text-slate-400">اتصال امن SSL: <span id="store-ssl" class="text-white"></span></div>
+            <button type="button" onclick="saveStoreSettings()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">ذخیره تنظیمات عمومی</button>
+          </div>
         </div>
 
         <!-- ============================================== -->
@@ -4367,7 +4405,15 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-slate-300 font-semibold mb-1">قیمت فروش (تومان):</label>
+            <label class="block text-slate-300 font-semibold mb-1">واحد قیمت:</label>
+            <select id="prod-currency" onchange="syncProductCurrency()" class="w-full mb-2 p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white">
+              <option value="irt">تومان</option>
+              <option value="usd">دلار</option>
+            </select>
+            <div id="prod-usd-box" class="hidden">
+              <input type="number" step="0.1" min="0" id="prod-price-usd" oninput="syncProductCurrency()" placeholder="قیمت به دلار" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-emerald-400 font-bold">
+              <span id="prod-usd-preview" class="text-[10px] text-slate-500"></span>
+            </div>
             <input type="number" id="prod-price" placeholder="مثال: 150000" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-emerald-400 font-bold focus:border-indigo-500 focus:outline-none">
           </div>
           <div>
@@ -6801,7 +6847,7 @@
     function setSubStatusFilter(status) {
       currentSubStatusFilter = status;
       currentSubPage = 1;
-      ['ALL', 'ACTIVE', 'EXPIRED'].forEach(st => {
+      ['ALL', 'ACTIVE', 'EXPIRED', 'LIMITED', 'BANNED'].forEach(st => {
         const btn = document.getElementById(`btn-sub-filter-${st}`);
         if (!btn) return;
         if (st === status) {
@@ -6838,6 +6884,8 @@
       const filtered = cachedSubscriptions.filter(s => {
         if (currentSubStatusFilter === 'ACTIVE' && s.status !== 'ACTIVE') return false;
         if (currentSubStatusFilter === 'EXPIRED' && s.status === 'ACTIVE') return false;
+        if (currentSubStatusFilter === 'LIMITED' && !(!s.is_unlimited && s.total_gb > 0 && s.used_gb >= s.total_gb)) return false;
+        if (currentSubStatusFilter === 'BANNED' && !s.user_banned) return false;
         if (!query) return true;
         const hay = `${s.email || ''} ${s.customer_name || ''} ${s.customer_telegram_id || ''} ${s.location || ''} ${s.plan_name || ''}`.toLowerCase();
         return hay.includes(query);
@@ -8257,6 +8305,7 @@
     let cachedProducts = [];
 
     async function loadProducts() {
+      loadUsdPricing();
       try {
         const res = await apiFetch('/products');
         cachedProducts = res.items || [];
@@ -8293,7 +8342,7 @@
             <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800/60 text-xs space-y-2 text-slate-300">
               <div class="flex justify-between items-center">
                 <span class="text-slate-400">قیمت فروش:</span>
-                <span class="font-black text-emerald-400 text-sm">${formatNumber(p.price_toman)} تومان</span>
+                <span class="font-black text-emerald-400 text-sm">${p.price_usd ? `<span dir="ltr">$${p.price_usd}</span> · ` : ''}${formatNumber(p.price_toman)} تومان</span>
               </div>
               <div class="flex justify-between items-center">
                 <span class="text-slate-400">حجم ترافیک:</span>
@@ -8524,6 +8573,7 @@
       document.getElementById('prod-id').value = '';
       document.getElementById('prod-name').value = '';
       document.getElementById('prod-price').value = '';
+      setProductCurrency(null);
       document.getElementById('prod-traffic').value = '';
       document.getElementById('prod-duration').value = '30';
       document.getElementById('prod-protocol').value = 'vless';
@@ -8544,6 +8594,7 @@
       document.getElementById('prod-id').value = p.id;
       document.getElementById('prod-name').value = p.name;
       document.getElementById('prod-price').value = p.price_toman;
+      setProductCurrency(p.price_usd);
       document.getElementById('prod-traffic').value = p.traffic_gb;
       document.getElementById('prod-duration').value = p.duration_days;
       document.getElementById('prod-protocol').value = p.protocol || 'vless';
@@ -8562,10 +8613,79 @@
       openModal('modal-product');
     }
 
+    let usdEffectiveRate = 0;
+
+    function syncProductCurrency() {
+      const usd = document.getElementById('prod-currency').value === 'usd';
+      document.getElementById('prod-usd-box').classList.toggle('hidden', !usd);
+      document.getElementById('prod-price').classList.toggle('hidden', usd);
+      const value = parseFloat(document.getElementById('prod-price-usd').value) || 0;
+      const preview = document.getElementById('prod-usd-preview');
+      preview.textContent = !usdEffectiveRate ? 'نرخ دلار هنوز تنظیم نشده است.'
+        : `معادل فعلی: ${formatNumber(Math.ceil(Math.round(value * usdEffectiveRate * 100) / 100000) * 1000)} تومان`;
+    }
+
+    async function setProductCurrency(priceUsd) {
+      document.getElementById('prod-currency').value = priceUsd ? 'usd' : 'irt';
+      document.getElementById('prod-price-usd').value = priceUsd || '';
+      syncProductCurrency();
+      try {
+        usdEffectiveRate = (await apiFetch('/pricing/usd')).effective_rate || 0;
+        syncProductCurrency();
+      } catch (e) { /* the preview stays empty */ }
+    }
+
+    function syncUsdMode() {
+      const auto = document.getElementById('usd-mode').value === 'auto';
+      document.getElementById('usd-manual-box').classList.toggle('hidden', auto);
+      document.getElementById('usd-auto-box').classList.toggle('hidden', !auto);
+    }
+
+    function showUsdConfig(cfg) {
+      usdEffectiveRate = cfg.effective_rate || 0;
+      document.getElementById('usd-mode').value = cfg.mode;
+      document.getElementById('usd-manual-rate').value = cfg.manual_rate || '';
+      document.getElementById('usd-api-username').value = cfg.api_username || '';
+      document.getElementById('usd-api-key').value = '';
+      document.getElementById('usd-api-key').placeholder = cfg.has_api_key ? 'کلید ذخیره شده است؛ برای تغییر وارد کنید' : 'کلید API';
+      document.getElementById('usd-current').textContent = usdEffectiveRate ? `${formatNumber(usdEffectiveRate)} تومان` : 'تنظیم نشده';
+      syncUsdMode();
+    }
+
+    async function loadUsdPricing() {
+      try { showUsdConfig(await apiFetch('/pricing/usd')); } catch (e) { showToast(e.message, 'error'); }
+    }
+
+    async function saveUsdPricing() {
+      const btn = document.getElementById('btn-save-usd');
+      btn.disabled = true;
+      try {
+        const cfg = await apiFetch('/pricing/usd', {
+          method: 'POST',
+          body: JSON.stringify({
+            mode: document.getElementById('usd-mode').value,
+            manual_rate: parseInt(document.getElementById('usd-manual-rate').value) || null,
+            api_username: document.getElementById('usd-api-username').value.trim(),
+            api_key: document.getElementById('usd-api-key').value.trim() || null
+          })
+        });
+        showUsdConfig(cfg);
+        showToast(`نرخ دلار ذخیره شد. پلن‌های به‌روزشده: ${cfg.updated_plans}`, 'success');
+        loadProducts();
+      } catch (e) {
+        showToast(e.message || 'خطا در ذخیره نرخ دلار', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     async function saveProduct() {
       const prodId = document.getElementById('prod-id').value;
       const name = document.getElementById('prod-name').value.trim();
-      const price = parseInt(document.getElementById('prod-price').value);
+      const usdPriced = document.getElementById('prod-currency').value === 'usd';
+      const priceUsd = usdPriced ? parseFloat(document.getElementById('prod-price-usd').value) : 0;
+      if (usdPriced && !(priceUsd > 0)) return showToast('لطفاً قیمت دلاری معتبر وارد کنید.', 'error');
+      const price = usdPriced ? 0 : parseInt(document.getElementById('prod-price').value);
       const traffic = parseFloat(document.getElementById('prod-traffic').value);
       const duration = parseInt(document.getElementById('prod-duration').value);
       const protocol = document.getElementById('prod-protocol').value;
@@ -8591,6 +8711,7 @@
             body: JSON.stringify({
               name,
               price_toman: price,
+              price_usd: priceUsd,
               traffic_gb: traffic,
               duration_days: duration,
               protocol,
@@ -8607,6 +8728,7 @@
             body: JSON.stringify({
               name,
               price_toman: price,
+              price_usd: priceUsd,
               traffic_gb: traffic,
               duration_days: duration,
               protocol,
@@ -9698,9 +9820,11 @@
         const labels = daily.map(d => d.date || d.day || d.label || '');
         const values = daily.map(d => d.amount_toman ?? d.amount ?? d.sales ?? d.total ?? 0);
 
+        const newUsers = daily.map(d => d.new_users || 0);
         if (salesChartInstance) {
           salesChartInstance.data.labels = labels;
           salesChartInstance.data.datasets[0].data = values;
+          salesChartInstance.data.datasets[1].data = newUsers;
           salesChartInstance.update();
           return;
         }
@@ -9726,13 +9850,21 @@
               fill: true,
               backgroundColor: gradient,
               tension: 0.35,
+            }, {
+              label: 'کاربران جدید',
+              data: newUsers,
+              yAxisID: 'users',
+              borderColor: '#10b981',
+              borderWidth: 2,
+              pointRadius: 2,
+              tension: 0.35,
             }]
           },
           options: {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-              legend: { display: false },
+              legend: { display: true, labels: { color: '#a1a1aa', font: { family: 'Vazirmatn' } } },
               tooltip: {
                 backgroundColor: 'rgba(15, 23, 42, 0.9)',
                 titleColor: '#fff',
@@ -9741,12 +9873,13 @@
                 bodyFont: { family: 'Vazirmatn' },
                 callbacks: {
                   label: function(c) {
-                    return ` ${formatNumber(c.raw)} تومان`;
+                    return c.datasetIndex ? ` ${c.dataset.label}: ${formatNumber(c.raw)}` : ` ${formatNumber(c.raw)} تومان`;
                   }
                 }
               }
             },
             scales: {
+              users: { position: 'right', beginAtZero: true, suggestedMax: 5, grid: { display: false }, ticks: { precision: 0, color: '#10b981' } },
               x: {
                 grid: { color: 'rgba(255, 255, 255, 0.05)' },
                 ticks: { color: '#94a3b8', font: { family: 'Vazirmatn', size: 10 } }

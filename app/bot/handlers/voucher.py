@@ -378,17 +378,27 @@ async def handle_buy_gift_product(
 
     from app.services.gift_card_service import GiftCardService
 
-    res = await GiftCardService.create_gift_card(
-        user=db_user,
-        product_id=p_uuid,
-        sender_name=db_user.first_name or "یک دوست عزیز",
-        gift_note="یک هدیه ویژه اینترنت پرسرعت برای تو رفیق! 🎁✨",
-        db=db_session,
-    )
+    try:
+        res = await GiftCardService.create_gift_card(
+            user=db_user,
+            product_id=p_uuid,
+            sender_name=db_user.first_name or "یک دوست عزیز",
+            gift_note="یک هدیه ویژه اینترنت پرسرعت برای تو رفیق! 🎁✨",
+            db=db_session,
+        )
+    except Exception:
+        logger.exception("Gift card creation failed")
+        await db_session.rollback()
+        return await callback.answer("❌ صدور کارت هدیه ناموفق بود. لطفاً با پشتیبانی تماس بگیرید.", show_alert=True)
 
     if not res.get("success"):
         if res.get("needs_topup"):
             diff = res.get("shortage_toman", 0)
+            # a popup is easy to miss, so leave a message in the chat as well
+            await callback.bot.send_message(
+                callback.from_user.id,
+                f"❌ کارت هدیه صادر نشد: موجودی کیف پول کافی نیست. کسری: {diff:,} تومان\nابتدا کیف پول را شارژ کنید.",
+            )
             return await callback.answer(f"❌ موجودی کیف پول کافی نیست. کسری: {diff:,} تومان", show_alert=True)
         return await callback.answer(res.get("message", "خطا در ساخت کارت هدیه"), show_alert=True)
 
@@ -404,11 +414,19 @@ async def handle_buy_gift_product(
             url=f"https://t.me/share/url?url={encoded_url}&text={encoded_text}",
         )
     ]])
-    await callback.message.answer(
+    text = (
         f"🎉 <b>کارت هدیه شما آماده شد!</b>\n\n"
         f"پیام زیر را برای دوست خود فوروارد کنید یا لینک را برایش بفرستید:\n\n"
-        f"{share_text}",
-        reply_markup=kb,
-        parse_mode="HTML",
+        f"{share_text}"
     )
+    try:
+        await callback.bot.send_message(callback.from_user.id, text, reply_markup=kb, parse_mode="HTML")
+    except Exception:
+        # the card is already paid for: deliver code and link as plain text
+        logger.exception("Gift card message failed, sending plain text")
+        await callback.bot.send_message(
+            callback.from_user.id,
+            f"🎉 کارت هدیه شما آماده شد!\nکد: {res.get('code')}\nلینک: {deep_link}",
+            parse_mode=None,
+        )
 

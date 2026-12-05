@@ -22,6 +22,7 @@ from app.core.constants import SubscriptionStatus, OrderStatus, PaymentStatus, P
 from app.core.security import validate_telegram_init_data
 from app.services.settings_service import get_effective_bot_username
 from app.services.lucky_wheel_service import LuckyWheelService
+from app.services import maintenance
 from app.services.gift_card_service import GiftCardService
 from app.modules.vouchers.service import VoucherService
 from app.services.flash_sale_service import FlashSaleService
@@ -317,7 +318,12 @@ async def get_webapp_user_data(
     }
 
 
-@router.post("/renew")
+async def _closed_for_maintenance() -> None:
+    if await maintenance.is_on():
+        raise HTTPException(status_code=503, detail=maintenance.MESSAGE)
+
+
+@router.post("/renew", dependencies=[Depends(_closed_for_maintenance)])
 async def webapp_renew_subscription(
     req: RenewWebRequest,
     authorization: Optional[str] = Header(None),
@@ -523,7 +529,7 @@ async def webapp_renew_subscription(
     }
 
 
-@router.post("/purchase")
+@router.post("/purchase", dependencies=[Depends(_closed_for_maintenance)])
 async def webapp_purchase_subscription(
     req: PurchaseWebRequest,
     authorization: Optional[str] = Header(None),
@@ -700,7 +706,7 @@ class RedeemGiftWebRequest(BaseModel):
     user_id: Optional[str] = None
 
 
-@router.post("/gift-card/create")
+@router.post("/gift-card/create", dependencies=[Depends(_closed_for_maintenance)])
 async def webapp_create_gift_card(
     req: CreateGiftCardWebRequest,
     authorization: Optional[str] = Header(None),
