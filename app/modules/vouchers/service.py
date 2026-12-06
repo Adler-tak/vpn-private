@@ -136,6 +136,11 @@ class VoucherService:
             )
 
         now = datetime.now(timezone.utc)
+        plan_duration_days = (
+            product.duration_days
+            if (voucher_type == "plan" and locals().get("product") is not None and getattr(product, "duration_days", None))
+            else (duration_days if duration_days is not None else 30)
+        )
         vouchers = [
             Voucher(
                 id=uuid.uuid4(),
@@ -145,7 +150,7 @@ class VoucherService:
                 product_id=prod_uuid if voucher_type == "plan" else None,
                 is_used=False,
                 batch_id=batch_id,
-                duration_days=duration_days if duration_days is not None else 30,
+                duration_days=plan_duration_days,
                 expires_at=expires_at,
                 created_at=now,
             )
