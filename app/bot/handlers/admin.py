@@ -8,7 +8,7 @@ import qrcode
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message, CallbackQuery, BufferedInputFile, FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, BufferedInputFile, FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardRemove
 from sqlalchemy import select, and_, or_, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -129,6 +129,11 @@ async def open_admin_panel(message: Message, db_user: User, db_session: AsyncSes
             InlineKeyboardButton(text="🔄 بازخوانی آمار", callback_data="admin_refresh_dashboard"),
         ],
     ])
+    try:
+        rm_msg = await message.answer("⚙️", reply_markup=ReplyKeyboardRemove())
+        await rm_msg.delete()
+    except Exception:
+        pass
     await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
 
