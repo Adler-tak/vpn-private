@@ -533,5 +533,5 @@ async def handle_inline_main_menu(
         from app.bot.handlers.services import open_reseller_panel
         return await open_reseller_panel(msg, db_user, db_session)
     if action == "admin":
-        from app.bot.handlers.admin import open_admin_dashboard
-        return await open_admin_dashboard(msg, state, db_user, db_session)
+        from app.bot.handlers.admin import open_admin_panel
+        return await open_admin_panel(msg, db_user, db_session, state=state)
