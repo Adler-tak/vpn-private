@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from aiogram import Router, F, Bot
 from aiogram.filters import CommandStart, CommandObject, Command, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile, ReplyKeyboardRemove
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models.user import User
@@ -113,6 +113,11 @@ async def handle_start(
     )
     is_reseller_user = (db_user.role == UserRole.RESELLER)
     kb = get_main_inline_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
+    try:
+        rm_msg = await message.answer("🔄", reply_markup=ReplyKeyboardRemove())
+        await rm_msg.delete()
+    except Exception:
+        pass
 
     # 1. Check for voucher redemption deep-linking (e.g. start=v_VPN-XXXX-XXXX-XXXX)
     if command and command.args:
@@ -294,6 +299,11 @@ async def handle_check_channel_membership(callback: CallbackQuery, db_user: User
         )
         is_reseller_user = (db_user.role == UserRole.RESELLER)
         kb = get_main_inline_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
+    try:
+        rm_msg = await message.answer("🔄", reply_markup=ReplyKeyboardRemove())
+        await rm_msg.delete()
+    except Exception:
+        pass
         ch = getattr(settings, "CHANNEL_USERNAME", "ADVPN_Private").strip().lstrip("@")
         sup = getattr(settings, "SUPPORT_USERNAME", "VPNPrivateSupport").strip().lstrip("@")
         bot_user = get_effective_bot_username_sync().strip().lstrip("@")
