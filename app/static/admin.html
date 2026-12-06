@@ -13539,6 +13539,29 @@ ${filename}
       }
     }
   </style>
+  <style id="desktop-ui-v312">
+    @media (min-width: 1024px) {
+      .glass-card {
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+      }
+      .glass-card:hover {
+        border-color: rgba(56, 189, 248, 0.28);
+      }
+      table tbody tr {
+        transition: background-color 0.15s ease;
+      }
+      table tbody tr:hover {
+        background-color: rgba(30, 41, 59, 0.45);
+      }
+      .fixed.inset-0.bg-black\/70,
+      .fixed.inset-0.bg-slate-950\/80 {
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+      }
+    }
+  </style>
 </body>
 </html>
 
