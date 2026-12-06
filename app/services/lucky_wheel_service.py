@@ -297,7 +297,7 @@ class LuckyWheelService:
                                 id=active_sub.client_uuid,
                                 email=active_sub.client_email,
                                 flow="xtls-rprx-vision" if (active_sub.protocol or "").lower() == "vless" else "",
-                                limitIp=2,
+                                limitIp=0,
                                 totalGB=active_sub.traffic_limit_bytes,
                                 expiryTime=expiry_ms,
                                 enable=True,

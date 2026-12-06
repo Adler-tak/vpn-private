@@ -241,7 +241,7 @@ class AutoRenewService:
                                 id=sub.client_uuid,
                                 email=sub.client_email,
                                 flow="xtls-rprx-vision" if (sub.protocol or "").lower() == "vless" else "",
-                                limitIp=2,
+                                limitIp=0,
                                 totalGB=int(sub.traffic_limit_bytes or 0),
                                 expiryTime=expiry_ms,
                                 enable=True,

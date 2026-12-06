@@ -448,7 +448,7 @@ async def webapp_renew_subscription(
                 id=sub_client_uuid,
                 email=sub_client_email,
                 flow="xtls-rprx-vision" if sub_protocol.lower() == "vless" else "",
-                limitIp=2,
+                limitIp=0,
                 totalGB=new_traffic_limit_bytes,
                 expiryTime=expiry_ms,
                 enable=True,

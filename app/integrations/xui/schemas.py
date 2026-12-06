@@ -7,7 +7,7 @@ class ClientSpec(BaseModel):
     id: str # UUID
     email: str
     flow: str = "xtls-rprx-vision"
-    limitIp: int = 2
+    limitIp: int = 0
     totalGB: int = 0 # in bytes: totalGB = quota_bytes (3x-ui uses totalGB as bytes in raw json)
     expiryTime: int = 0 # Unix timestamp in milliseconds
     enable: bool = True
