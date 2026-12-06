@@ -494,41 +494,35 @@ async def handle_inline_main_menu(
     await callback.answer()
 
     if action == "buy":
-        from app.bot.handlers.purchase import start_purchase_flow
-        return await start_purchase_flow(msg, state, db_user, db_session)
-    if action == "my_services":
-        from app.bot.handlers.services import list_my_services
-        return await list_my_services(msg, db_user, db_session)
-    if action == "renew":
-        from app.bot.handlers.services import start_renew_flow
-        return await start_renew_flow(msg, db_user, db_session)
-    if action == "usage":
-        from app.bot.handlers.services import check_usage_flow
-        return await check_usage_flow(msg, db_user, db_session)
+        from app.bot.handlers.purchase import start_purchase
+        return await start_purchase(msg, state, db_session)
+    if action in ("my_services", "renew", "usage"):
+        from app.bot.handlers.services import list_user_services
+        return await list_user_services(msg, db_user, db_session)
     if action == "wallet":
-        from app.bot.handlers.wallet import view_wallet
-        return await view_wallet(msg, db_user, db_session)
+        from app.bot.handlers.wallet import show_wallet_menu
+        return await show_wallet_menu(msg, db_user, db_session)
     if action == "voucher":
-        from app.bot.handlers.voucher import prompt_voucher_redeem
-        return await prompt_voucher_redeem(msg, state, db_user, db_session)
+        from app.bot.handlers.voucher import handle_voucher_command
+        return await handle_voucher_command(msg, state)
     if action == "lucky_wheel":
-        from app.bot.handlers.services import handle_lucky_wheel_menu
-        return await handle_lucky_wheel_menu(msg, db_user, db_session)
+        from app.bot.handlers.voucher import handle_lucky_wheel_command
+        return await handle_lucky_wheel_command(msg, db_user, db_session)
     if action == "gift_card":
-        from app.bot.handlers.voucher import prompt_gift_card_menu
-        return await prompt_gift_card_menu(msg, state, db_user, db_session)
+        from app.bot.handlers.voucher import handle_gift_card_menu
+        return await handle_gift_card_menu(msg, db_user, db_session)
     if action == "trial":
         return await handle_free_trial(msg, db_user, db_session)
     if action == "referral":
-        from app.bot.handlers.referral import show_referral_program
-        return await show_referral_program(msg, db_user, db_session)
+        from app.bot.handlers.referral import show_referral_info
+        return await show_referral_info(msg, db_user, db_session)
     if action == "support":
         from app.bot.handlers.support import open_support_center
         return await open_support_center(msg, db_user, db_session)
     if action == "tutorial":
-        return await show_tutorials(msg)
+        return await handle_tutorials(msg)
     if action == "rules":
-        return await show_rules(msg)
+        return await handle_rules(msg, db_user)
     if action == "reseller":
         from app.bot.handlers.services import open_reseller_panel
         return await open_reseller_panel(msg, db_user, db_session)
