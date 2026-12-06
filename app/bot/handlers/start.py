@@ -15,7 +15,7 @@ from app.modules.users.service import UserService
 from app.modules.subscriptions.service import SubscriptionService
 from app.bot.locales.fa import WELCOME_MSG, RULES_TEXT, TUTORIALS_TEXT, MAIN_MENU_BTNS
 from app.modules.bot_texts.service import get_bot_text
-from app.bot.keyboards.default import get_main_reply_keyboard, get_user_reply_keyboard, get_effective_webapp_url
+from app.bot.keyboards.default import get_main_inline_keyboard, get_user_inline_keyboard, get_effective_webapp_url
 from app.core.constants import UserRole
 from app.core.config import settings
 from app.bot.handlers.admin import generate_qr_buffer
@@ -112,7 +112,7 @@ async def handle_start(
         or db_user.role in (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.FINANCE, UserRole.SUPPORT)
     )
     is_reseller_user = (db_user.role == UserRole.RESELLER)
-    kb = get_main_reply_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
+    kb = get_main_inline_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
 
     # 1. Check for voucher redemption deep-linking (e.g. start=v_VPN-XXXX-XXXX-XXXX)
     if command and command.args:
@@ -293,7 +293,7 @@ async def handle_check_channel_membership(callback: CallbackQuery, db_user: User
             or db_user.role in (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.FINANCE, UserRole.SUPPORT)
         )
         is_reseller_user = (db_user.role == UserRole.RESELLER)
-        kb = get_main_reply_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
+        kb = get_main_inline_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
         ch = getattr(settings, "CHANNEL_USERNAME", "ADVPN_Private").strip().lstrip("@")
         sup = getattr(settings, "SUPPORT_USERNAME", "VPNPrivateSupport").strip().lstrip("@")
         bot_user = get_effective_bot_username_sync().strip().lstrip("@")
@@ -334,7 +334,7 @@ async def handle_check_channel_membership(callback: CallbackQuery, db_user: User
 @router.message(F.text == MAIN_MENU_BTNS["rules"])
 async def handle_rules(message: Message, db_user: User):
     rules_text = get_bot_text("rules_terms", RULES_TEXT)
-    kb = get_user_reply_keyboard(db_user)
+    kb = get_user_inline_keyboard(db_user)
     await message.answer(rules_text, reply_markup=kb, parse_mode="HTML")
 
 
@@ -359,7 +359,7 @@ async def handle_tutorials(message: Message):
 @router.message(F.text == MAIN_MENU_BTNS["trial"])
 async def handle_free_trial(message: Message, db_user: User, db_session: AsyncSession):
     """Deliver a one-time free trial config to customer."""
-    kb = get_user_reply_keyboard(db_user)
+    kb = get_user_inline_keyboard(db_user)
     if not getattr(settings, "TRIAL_ENABLED", True):
         return await message.answer(
             "⚠️ <b>دریافت اکانت تست موقتاً توسط مدیریت غیرفعال شده است.</b>\n"
@@ -469,3 +469,59 @@ async def handle_free_trial(message: Message, db_user: User, db_session: AsyncSe
             parse_mode="HTML",
         )
 
+
+
+@router.callback_query(F.data.startswith("menu:"))
+async def handle_inline_main_menu(
+    callback: CallbackQuery,
+    state: FSMContext,
+    db_user: User,
+    db_session: AsyncSession,
+):
+    """Dispatch inline main-menu glass buttons to existing feature handlers."""
+    action = callback.data.split(":", 1)[1]
+    msg = callback.message
+    await callback.answer()
+
+    if action == "buy":
+        from app.bot.handlers.purchase import start_purchase_flow
+        return await start_purchase_flow(msg, state, db_user, db_session)
+    if action == "my_services":
+        from app.bot.handlers.services import list_my_services
+        return await list_my_services(msg, db_user, db_session)
+    if action == "renew":
+        from app.bot.handlers.services import start_renew_flow
+        return await start_renew_flow(msg, db_user, db_session)
+    if action == "usage":
+        from app.bot.handlers.services import check_usage_flow
+        return await check_usage_flow(msg, db_user, db_session)
+    if action == "wallet":
+        from app.bot.handlers.wallet import view_wallet
+        return await view_wallet(msg, db_user, db_session)
+    if action == "voucher":
+        from app.bot.handlers.voucher import prompt_voucher_redeem
+        return await prompt_voucher_redeem(msg, state, db_user, db_session)
+    if action == "lucky_wheel":
+        from app.bot.handlers.services import handle_lucky_wheel_menu
+        return await handle_lucky_wheel_menu(msg, db_user, db_session)
+    if action == "gift_card":
+        from app.bot.handlers.voucher import prompt_gift_card_menu
+        return await prompt_gift_card_menu(msg, state, db_user, db_session)
+    if action == "trial":
+        return await handle_free_trial(msg, db_user, db_session)
+    if action == "referral":
+        from app.bot.handlers.referral import show_referral_program
+        return await show_referral_program(msg, db_user, db_session)
+    if action == "support":
+        from app.bot.handlers.support import open_support_center
+        return await open_support_center(msg, db_user, db_session)
+    if action == "tutorial":
+        return await show_tutorials(msg)
+    if action == "rules":
+        return await show_rules(msg)
+    if action == "reseller":
+        from app.bot.handlers.services import open_reseller_panel
+        return await open_reseller_panel(msg, db_user, db_session)
+    if action == "admin":
+        from app.bot.handlers.admin import open_admin_dashboard
+        return await open_admin_dashboard(msg, state, db_user, db_session)
