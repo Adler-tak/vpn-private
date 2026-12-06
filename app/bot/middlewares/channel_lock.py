@@ -1,11 +1,14 @@
 """Mandatory Telegram Channel Join Middleware."""
 import logging
-from typing import Any, Awaitable, Callable, Dict
+import time
+from typing import Any, Awaitable, Callable, Dict, Tuple
 from aiogram import BaseMiddleware, Bot
 from aiogram.types import TelegramObject, Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+_MEMBER_CACHE: Dict[Tuple[str, int], float] = {}
+_MEMBER_CACHE_TTL = 180.0
 
 
 class MandatoryChannelJoinMiddleware(BaseMiddleware):
@@ -45,9 +48,16 @@ class MandatoryChannelJoinMiddleware(BaseMiddleware):
         if not bot:
             return await handler(event, data)
 
-        # Check membership
+        # Check membership (with 3-minute positive cache to keep inline buttons snappy)
+        cache_key = (channel.lower(), event_user.id)
+        now = time.monotonic()
+        cached_exp = _MEMBER_CACHE.get(cache_key)
+        if cached_exp is not None and now < cached_exp:
+            return await handler(event, data)
+
         is_member = await self._is_channel_member(bot, f"@{channel}", event_user.id)
         if is_member:
+            _MEMBER_CACHE[cache_key] = now + _MEMBER_CACHE_TTL
             return await handler(event, data)
 
         # Not a member -> show join channel prompt
