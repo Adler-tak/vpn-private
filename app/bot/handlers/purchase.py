@@ -86,7 +86,7 @@ async def start_purchase(message: Message, state: FSMContext, db_session: AsyncS
     )
 
 
-@router.callback_query(F.data.startswith("buy_prod:"), PurchaseOrderState.selecting_product)
+@router.callback_query(F.data.startswith("buy_prod:"))
 async def handle_product_selected(callback: CallbackQuery, state: FSMContext, db_session: AsyncSession):
     product_id = callback.data.split(":")[1]
     await state.update_data(product_id=product_id)
