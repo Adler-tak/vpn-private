@@ -163,6 +163,13 @@ def create_dispatcher() -> Dispatcher:
     dp.include_router(referral.router)
     dp.include_router(support.router)
 
+    @dp.error()
+    async def _global_bot_error_handler(event):
+        from app.core.sentry import capture_exception
+        logger.error(f"Unhandled bot error: {event.exception}", exc_info=event.exception)
+        capture_exception(event.exception, component="telegram_bot")
+        return False
+
     return dp
 
 

@@ -70,21 +70,79 @@ def init_sentry(service_name: str = "vpn-api") -> bool:
         logger.warning("SENTRY_DSN is set but sentry-sdk is not installed.")
         return False
 
-    sample_rate = float(getattr(settings, "SENTRY_TRACES_SAMPLE_RATE", 0.0) or 0.0)
-    common_kwargs = {
+    enable_logs = bool(getattr(settings, "SENTRY_ENABLE_LOGS", True))
+    integrations = []
+    if enable_logs:
+        try:
+            from sentry_sdk.integrations.logging import LoggingIntegration
+            integrations.append(
+                LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)
+            )
+        except Exception:
+            pass
+
+    traces_rate = float(getattr(settings, "SENTRY_TRACES_SAMPLE_RATE", 0.2) or 0.0)
+    profiles_rate = float(getattr(settings, "SENTRY_PROFILES_SAMPLE_RATE", 0.2) or 0.0)
+    base_kwargs: Dict[str, Any] = {
         "dsn": dsn,
         "environment": getattr(settings, "ENVIRONMENT", "production"),
-        "traces_sample_rate": sample_rate,
+        "traces_sample_rate": traces_rate,
         "before_send": _scrub_event,
+        "integrations": integrations,
     }
+    if profiles_rate > 0:
+        base_kwargs["profile_session_sample_rate"] = profiles_rate
+        base_kwargs["profile_lifecycle"] = "trace"
+
     try:
         try:
-            sentry_sdk.init(**common_kwargs, data_collection={"user_info": False})
+            sentry_sdk.init(
+                **base_kwargs,
+                data_collection={"user_info": False},
+                enable_logs=enable_logs,
+            )
         except TypeError:
-            sentry_sdk.init(**common_kwargs, send_default_pii=False)
+            fallback_kwargs = {
+                k: v
+                for k, v in base_kwargs.items()
+                if k not in ("profile_session_sample_rate", "profile_lifecycle")
+            }
+            try:
+                sentry_sdk.init(**fallback_kwargs, data_collection={"user_info": False})
+            except TypeError:
+                sentry_sdk.init(**fallback_kwargs, send_default_pii=False)
         sentry_sdk.set_tag("service", service_name)
     except Exception as exc:
         logger.error("Sentry init failed: %s", exc)
         return False
     logger.info(f"Sentry initialized for service={service_name}")
     return True
+
+
+def record_metric(name: str, value: float = 1.0, kind: str = "count") -> None:
+    """Safely emit a Sentry metric without ever raising."""
+    try:
+        from sentry_sdk import metrics
+        if kind == "gauge":
+            metrics.gauge(name, value)
+        elif kind == "distribution":
+            metrics.distribution(name, value)
+        else:
+            metrics.count(name, value)
+    except Exception:
+        pass
+
+
+def capture_exception(exc: BaseException, **tags: str) -> None:
+    """Safely forward an exception to Sentry."""
+    try:
+        import sentry_sdk
+        if tags:
+            with sentry_sdk.push_scope() as scope:
+                for k, v in tags.items():
+                    scope.set_tag(k, v)
+                sentry_sdk.capture_exception(exc)
+        else:
+            sentry_sdk.capture_exception(exc)
+    except Exception:
+        pass
