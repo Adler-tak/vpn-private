@@ -1553,6 +1553,26 @@
               <!-- Inbounds list inserted by JS -->
             </div>
           </div>
+
+          <!-- Balancer Live Targets (3X-UI) -->
+          <div id="balancer-live-targets-card" class="p-5 rounded-2xl glass-card space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+              <div>
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                  <i class="bi bi-bullseye text-emerald-400"></i>
+                  <span>Live Target لودبالانسرهای 3X-UI</span>
+                </h3>
+                <p class="text-[11px] text-slate-400 mt-1">نمایش خروجی فعال و زنده (Live Target) هر لوکیشن و بالانسر در هسته Xray</p>
+              </div>
+              <button onclick="loadBalancerLiveTargets()" id="btn-refresh-live-targets" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-semibold transition">
+                <i class="bi bi-arrow-clockwise"></i>
+                <span>بروزرسانی زنده</span>
+              </button>
+            </div>
+            <div id="balancer-live-targets-container" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              <div class="col-span-full text-center py-6 text-slate-400">در حال دریافت Live Target ها...</div>
+            </div>
+          </div>
         </div>
 
         <!-- ============================================== -->
@@ -5921,6 +5941,7 @@
         loadServers();
         loadServerHealth();
         if (typeof loadBalancerLocations === 'function') loadBalancerLocations();
+        if (typeof loadBalancerLiveTargets === 'function') loadBalancerLiveTargets();
         loadXuiBackups();
         if (typeof checkPiaStatus === 'function') checkPiaStatus(false);
         if (typeof checkWindscribeStatus === 'function') checkWindscribeStatus(false);
@@ -9954,6 +9975,61 @@
     // --- 3.5 Balancer Location Matrix Management ---
     let _allBalancerLocations = [];
     let _currentLocationFilter = 'all';
+
+    async function loadBalancerLiveTargets() {
+      const container = document.getElementById('balancer-live-targets-container');
+      const btn = document.getElementById('btn-refresh-live-targets');
+      if (!container) return;
+      if (btn) btn.disabled = true;
+      container.innerHTML = '<div class="col-span-full text-center py-6 text-slate-400">در حال دریافت Live Target ها...</div>';
+      try {
+        const res = await apiFetch('/api/admin/balancers/live-targets');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const items = data.balancers || [];
+        if (data.error) {
+          container.innerHTML = `<div class="col-span-full p-4 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-300 text-center">${escapeHtml(data.error)}</div>`;
+          return;
+        }
+        if (!items.length) {
+          container.innerHTML = '<div class="col-span-full text-center py-6 text-slate-400">هیچ لودبالانسری یافت نشد.</div>';
+          return;
+        }
+        container.innerHTML = items.map(item => {
+          const isRunning = !!item.running;
+          const badge = isRunning
+            ? '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>روشن (فعال)</span>'
+            : '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30"><span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span>خاموش (غیرفعال)</span>';
+          const targetText = item.live_target ? escapeHtml(item.live_target) : '—';
+          const overrideTag = item.override
+            ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-bold">OVERRIDE</span>'
+            : '';
+          return `
+            <div class="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 hover:border-slate-700 transition space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-xs font-bold text-white px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-700" dir="ltr">${escapeHtml(item.tag)}</span>
+                ${badge}
+              </div>
+              <div class="p-2 rounded-lg bg-slate-950/80 border border-slate-800/80 flex items-center justify-between gap-2">
+                <span class="text-[10px] text-slate-400 shrink-0">Live Target:</span>
+                <div class="flex items-center gap-1.5 min-w-0">
+                  ${overrideTag}
+                  <span class="font-mono text-[11px] text-emerald-300 truncate" dir="ltr" title="${targetText}">${targetText}</span>
+                </div>
+              </div>
+              <div class="flex items-center justify-between text-[10px] text-slate-400">
+                <span>استراتژی: <span class="font-mono text-slate-300" dir="ltr">${escapeHtml(item.strategy || 'random')}</span></span>
+                <span>سلکتورها: <span class="font-mono text-slate-300" dir="ltr">${item.selector_count || 0}</span></span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } catch (e) {
+        container.innerHTML = '<div class="col-span-full p-4 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-300 text-center">خطا در دریافت Live Target ها</div>';
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
 
     async function loadBalancerLocations() {
       const btnIcon = document.getElementById('icon-refresh-loc-matrix');

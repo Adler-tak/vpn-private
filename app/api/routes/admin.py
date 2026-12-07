@@ -7506,6 +7506,87 @@ async def purge_used_vouchers_endpoint(
     }
 
 
+@router.get("/balancers/live-targets")
+async def get_balancers_live_targets(
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fetch live targets of all Xray load balancers from the active 3X-UI panel."""
+    import json
+    import httpx
+    from app.database.models.panel import Panel
+    from app.core import security
+
+    decrypt_fn = (
+        getattr(security, "decrypt_value", None)
+        or getattr(security, "decrypt_text", None)
+        or getattr(security, "decrypt_data", None)
+        or (lambda x: x)
+    )
+
+    res = await db.execute(select(Panel).where(Panel.is_active == True).order_by(Panel.id.asc()))
+    panels = res.scalars().all()
+    if not panels:
+        return {"panel_name": "", "total": 0, "balancers": []}
+
+    panel = panels[0]
+    raw_tok = getattr(panel, "api_token", None) or getattr(panel, "api_token_encrypted", None)
+    tok = decrypt_fn(raw_tok) if raw_tok else ""
+    base = (getattr(panel, "host_url", None) or getattr(panel, "base_url", None) or "").rstrip("/")
+    if not base or not tok:
+        return {"panel_name": panel.name, "total": 0, "balancers": [], "error": "API Token برای پنل تنظیم نشده است."}
+
+    headers = {"Authorization": f"Bearer {tok}"}
+    try:
+        async with httpx.AsyncClient(timeout=15.0, verify=False) as client:
+            rx = await client.post(f"{base}/panel/api/xray/", headers=headers)
+            rx_data = rx.json()
+            raw_obj = rx_data.get("obj")
+            obj = json.loads(raw_obj) if isinstance(raw_obj, str) else (raw_obj or {})
+            xs = obj.get("xraySetting", {})
+            xray_cfg = json.loads(xs) if isinstance(xs, str) else (xs or {})
+            balancers_cfg = xray_cfg.get("routing", {}).get("balancers", []) or []
+
+            tags = [b.get("tag") for b in balancers_cfg if isinstance(b, dict) and b.get("tag")]
+            status_map: Dict[str, Any] = {}
+            if tags:
+                rb = await client.post(
+                    f"{base}/panel/api/xray/balancerStatus",
+                    headers=headers,
+                    data={"tags": ",".join(tags)},
+                )
+                rb_data = rb.json()
+                if isinstance(rb_data.get("obj"), dict):
+                    status_map = rb_data["obj"]
+
+            items = []
+            for b in balancers_cfg:
+                if not isinstance(b, dict) or not b.get("tag"):
+                    continue
+                tag = b["tag"]
+                st = status_map.get(tag) or {}
+                selected = st.get("selected") or []
+                override = (st.get("override") or "").strip()
+                live_target = override or (selected[0] if selected else "")
+                strategy = (b.get("strategy") or {}).get("type") or "random"
+                items.append({
+                    "tag": tag,
+                    "running": bool(st.get("running", False)),
+                    "live_target": live_target,
+                    "override": override,
+                    "selected": selected,
+                    "strategy": strategy,
+                    "fallback_tag": b.get("fallbackTag") or "",
+                    "selector_count": len(b.get("selector") or []),
+                })
+
+            items.sort(key=lambda x: x["tag"])
+            return {"panel_name": panel.name, "total": len(items), "balancers": items}
+    except Exception as exc:
+        logger.warning(f"Failed to fetch balancer live targets: {exc}")
+        return {"panel_name": panel.name, "total": 0, "balancers": [], "error": "خطا در ارتباط با پنل 3X-UI"}
+
+
 @router.put("/vouchers/{voucher_id}")
 async def update_voucher_endpoint(
     voucher_id: uuid.UUID,
