@@ -6653,8 +6653,10 @@ async def broadcast_announcement(
     users = (await db.execute(q)).scalars().all()
     target_ids = [int(u) for u in users if u]
 
+    import html as _html
+    brand_name = (await SettingsService.get_value_async("BRAND_NAME", "") or "VPN Private").strip() or "VPN Private"
     announcement_text = (
-        f"📢 <b>اطلاعیه رسمی مدیریت VPN Private:</b>\n\n"
+        f"📢 <b>اطلاعیه رسمی مدیریت {_html.escape(brand_name)}:</b>\n\n"
         f"{req.message}"
     )
 
