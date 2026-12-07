@@ -528,9 +528,15 @@ class OrderService:
                 f"امکان تایید این پرداخت وجود ندارد (وضعیت فعلی: {payment.status})."
             )
 
-        _MANUAL_REF_SENTINELS = frozenset({"APPROVED_BY_ADMIN", "APPROVED_BY_WEB_ADMIN", "MANUAL_APPROVED"})
+        _MANUAL_REF_SENTINELS = frozenset({
+            "APPROVED_BY_ADMIN",
+            "APPROVED_VIA_WEB_ADMIN",
+            "APPROVED_BY_WEB_ADMIN",
+            "MANUAL_APPROVED",
+        })
+        is_unique_ref = bool(effective_ref and effective_ref.strip().upper() not in _MANUAL_REF_SENTINELS)
         # Re-check inside locked transaction that no OTHER PAID payment already claimed effective_ref
-        if effective_ref and effective_ref.strip().upper() not in _MANUAL_REF_SENTINELS:
+        if is_unique_ref:
             other_paid = (
                 await self.session.execute(
                     select(Payment.id).where(
@@ -556,18 +562,19 @@ class OrderService:
             "admin_id": admin_id,
         }
         if effective_ref:
-            OtherPayment = Payment.__table__.alias("other_paid_payments")
-            claim_conditions.append(
-                ~exists(
-                    select(OtherPayment.c.id).where(
-                        and_(
-                            OtherPayment.c.status == PaymentStatus.PAID,
-                            OtherPayment.c.reference_id == effective_ref,
-                            OtherPayment.c.id != payment.id,
+            if is_unique_ref:
+                OtherPayment = Payment.__table__.alias("other_paid_payments")
+                claim_conditions.append(
+                    ~exists(
+                        select(OtherPayment.c.id).where(
+                            and_(
+                                OtherPayment.c.status == PaymentStatus.PAID,
+                                OtherPayment.c.reference_id == effective_ref,
+                                OtherPayment.c.id != payment.id,
+                            )
                         )
                     )
                 )
-            )
             claim_values["reference_id"] = effective_ref
 
         # Atomic conditional claim: prevents concurrent double-approval and reference replay on SQLite & PostgreSQL
@@ -582,16 +589,16 @@ class OrderService:
             raise VPNPrivateError("این شماره مرجع یا پیگیری قبلاً برای تراکنش دیگری ثبت شده است.") from exc
 
         if (claim_res.rowcount or 0) != 1:
-            if effective_ref:
+            if is_unique_ref:
                 dup_check = (
                     await self.session.execute(
                         select(Payment.id).where(
                             Payment.status == PaymentStatus.PAID,
                             Payment.reference_id == effective_ref,
                             Payment.id != payment.id,
-                        )
+                        ).limit(1)
                     )
-                ).scalar_one_or_none()
+                ).scalars().first()
                 if dup_check is not None:
                     raise VPNPrivateError("این شماره مرجع یا پیگیری قبلاً برای تراکنش دیگری ثبت شده است.")
             raise VPNPrivateError("این پرداخت قبلاً پردازش شده یا دیگر در وضعیت انتظار نیست.")
