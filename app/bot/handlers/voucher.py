@@ -83,8 +83,6 @@ async def process_voucher_redemption(
                 details=f"مصرف ووچر کارت «{v_code}» ({card_desc}) توسط {user.first_name or ''} {user.last_name or ''} (@{user.username or 'ندارد'})",
             )
             db_session.add(audit_entry)
-            from app.core.sentry import record_metric
-            record_metric("voucher.redeemed", 1)
             await db_session.flush()
 
             effective_bot = bot or target_message.bot

@@ -163,20 +163,11 @@ def create_dispatcher() -> Dispatcher:
     dp.include_router(referral.router)
     dp.include_router(support.router)
 
-    @dp.error()
-    async def _global_bot_error_handler(event):
-        from app.core.sentry import capture_exception, record_metric
-        logger.error(f"Unhandled bot error: {event.exception}", exc_info=event.exception)
-        capture_exception(event.exception, component="telegram_bot")
-        record_metric("bot.error", 1)
-        return False
 
     return dp
 
 
 async def run_bot():
-    from app.core.sentry import init_sentry
-    init_sentry("vpn-bot")
     """Run bot polling with dynamic active token reloading and proxy support."""
     from pathlib import Path
     try:

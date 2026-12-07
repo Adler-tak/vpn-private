@@ -185,8 +185,6 @@ class PanelHealthService:
             return False, f"خطای پنل 3X-UI: {pe}", {"reason": "panel_error"}
         except Exception as exc:
             client._is_authenticated = False
-            from app.core.sentry import record_metric
-            record_metric("xui.error", 1)
             return False, f"عدم پاسخگویی یا قطع ارتباط با سرور: {exc}", {"reason": "connection_error"}
         finally:
             if not use_pool:

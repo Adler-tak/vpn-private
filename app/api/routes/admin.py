@@ -802,8 +802,6 @@ async def admin_login(
                 detail="به دلیل ۵ تلاش ناموفق، آی‌پی شما به مدت ۱۵ دقیقه مسدود شد.",
             )
         remaining_tries = max(0, 5 - fail_count)
-        from app.core.sentry import record_metric
-        record_metric("auth.login_failed", 1)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"نام کاربری یا رمز عبور اشتباه است. (فرصت‌های باقیمانده: {remaining_tries})",

@@ -344,8 +344,6 @@ def _inline_admin_ui(admin_html: Path) -> str:
 
 
 def create_app() -> FastAPI:
-    from app.core.sentry import init_sentry
-    init_sentry("vpn-api")
     env_lower = str(getattr(settings, "ENVIRONMENT", "") or "").strip().lower()
     enable_docs = bool(getattr(settings, "DEBUG", False)) or env_lower in ("development", "local", "dev")
     docs_url = "/docs" if enable_docs else None
