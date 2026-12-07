@@ -528,17 +528,18 @@ class OrderService:
                 f"امکان تایید این پرداخت وجود ندارد (وضعیت فعلی: {payment.status})."
             )
 
+        _MANUAL_REF_SENTINELS = frozenset({"APPROVED_BY_ADMIN", "APPROVED_BY_WEB_ADMIN", "MANUAL_APPROVED"})
         # Re-check inside locked transaction that no OTHER PAID payment already claimed effective_ref
-        if effective_ref:
+        if effective_ref and effective_ref.strip().upper() not in _MANUAL_REF_SENTINELS:
             other_paid = (
                 await self.session.execute(
                     select(Payment.id).where(
                         Payment.status == PaymentStatus.PAID,
                         Payment.reference_id == effective_ref,
                         Payment.id != payment.id,
-                    )
+                    ).limit(1)
                 )
-            ).scalar_one_or_none()
+            ).scalars().first()
             if other_paid is not None:
                 raise VPNPrivateError("این شماره مرجع یا پیگیری قبلاً برای تراکنش دیگری ثبت شده است.")
 
