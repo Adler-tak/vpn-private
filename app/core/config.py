@@ -171,6 +171,8 @@ class Settings(BaseSettings):
     SERVER_HOST: str = "http://localhost:8000"
     WEBAPP_URL: Optional[str] = None
     WEB_BASE_PATH: str = ""
+    SENTRY_DSN: str = ""
+    SENTRY_TRACES_SAMPLE_RATE: float = 0.0
     TRUSTED_PROXY_IPS: str = "127.0.0.1/32,::1/128"
 
     @field_validator("WEB_BASE_PATH", mode="before")

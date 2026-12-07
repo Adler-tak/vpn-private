@@ -167,6 +167,8 @@ def create_dispatcher() -> Dispatcher:
 
 
 async def run_bot():
+    from app.core.sentry import init_sentry
+    init_sentry("vpn-bot")
     """Run bot polling with dynamic active token reloading and proxy support."""
     from pathlib import Path
     try:
