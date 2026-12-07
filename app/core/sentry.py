@@ -71,13 +71,20 @@ def init_sentry(service_name: str = "vpn-api") -> bool:
         return False
 
     sample_rate = float(getattr(settings, "SENTRY_TRACES_SAMPLE_RATE", 0.0) or 0.0)
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=getattr(settings, "ENVIRONMENT", "production"),
-        send_default_pii=False,
-        traces_sample_rate=sample_rate,
-        before_send=_scrub_event,
-    )
-    sentry_sdk.set_tag("service", service_name)
+    common_kwargs = {
+        "dsn": dsn,
+        "environment": getattr(settings, "ENVIRONMENT", "production"),
+        "traces_sample_rate": sample_rate,
+        "before_send": _scrub_event,
+    }
+    try:
+        try:
+            sentry_sdk.init(**common_kwargs, data_collection={"user_info": False})
+        except TypeError:
+            sentry_sdk.init(**common_kwargs, send_default_pii=False)
+        sentry_sdk.set_tag("service", service_name)
+    except Exception as exc:
+        logger.error("Sentry init failed: %s", exc)
+        return False
     logger.info(f"Sentry initialized for service={service_name}")
     return True
