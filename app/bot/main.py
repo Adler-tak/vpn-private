@@ -165,9 +165,10 @@ def create_dispatcher() -> Dispatcher:
 
     @dp.error()
     async def _global_bot_error_handler(event):
-        from app.core.sentry import capture_exception
+        from app.core.sentry import capture_exception, record_metric
         logger.error(f"Unhandled bot error: {event.exception}", exc_info=event.exception)
         capture_exception(event.exception, component="telegram_bot")
+        record_metric("bot.error", 1)
         return False
 
     return dp

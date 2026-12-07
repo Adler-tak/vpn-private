@@ -280,6 +280,8 @@ class AutoRenewService:
                         continue
 
                     renewed_count += 1
+                    from app.core.sentry import record_metric
+                    record_metric("subscription.renewed", 1)
                     logger.info(
                         f"Auto-Renew SUCCESS: User {user.id} ({user.telegram_id}) renewed sub {sub.id} "
                         f"for {effective_price_toman} Toman. New expiry: {sub.expires_at}"

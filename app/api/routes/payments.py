@@ -61,6 +61,12 @@ async def _handle_payment_success_notification(db: AsyncSession, payment: Paymen
     """Notify user via Telegram Bot about approved subscription or wallet credit."""
     if getattr(payment, "_already_approved", False) or getattr(subscription, "_already_approved", False):
         return
+    from app.core.sentry import record_metric
+    record_metric("payment.verified", 1)
+    if subscription is None:
+        record_metric("wallet.deposit", 1)
+    else:
+        record_metric("purchase.completed", 1)
     bot = None
     try:
         user = await db.get(User, payment.user_id)
