@@ -82,7 +82,7 @@ async def open_admin_panel(message: Message, db_user: User, db_session: AsyncSes
     ticket_btn_text = f"📩 تیکت‌های پشتیبانی ({open_t})" if open_t > 0 else "📩 تیکت‌های پشتیبانی"
 
     text = (
-        f"⚙️ <b>پنل مدیریت پیشرفته VPN Private</b>\n\n"
+        f"⚙️ <b>پنل مدیریت پیشرفته {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}</b>\n\n"
         f"📊 <b>آمار کلی سیستم:</b>\n"
         f"👥 کل کاربران: <b>{stats['total_users']} نفر</b>\n"
         f"🟢 سرویس‌های فعال: <b>{stats['active_subscriptions']}</b>\n"
@@ -148,7 +148,7 @@ async def refresh_admin_dashboard(callback: CallbackQuery, db_user: User, db_ses
     ticket_btn_text = f"📩 تیکت‌های پشتیبانی ({open_t})" if open_t > 0 else "📩 تیکت‌های پشتیبانی"
 
     text = (
-        f"⚙️ <b>پنل مدیریت پیشرفته VPN Private (به‌روزرسانی شد)</b>\n\n"
+        f"⚙️ <b>پنل مدیریت پیشرفته {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())} (به‌روزرسانی شد)</b>\n\n"
         f"📊 <b>آمار کلی سیستم:</b>\n"
         f"👥 کل کاربران: <b>{stats['total_users']} نفر</b>\n"
         f"🟢 سرویس‌های فعال: <b>{stats['active_subscriptions']}</b>\n"
@@ -4410,7 +4410,7 @@ async def process_admin_direct_pm(message: Message, state: FSMContext, bot: Bot,
         return await message.answer("⚠️ لطفاً متنی برای ارسال وارد فرمایید.")
 
     pm_content = (
-        f"📩 <b>پیام از طرف تیم مدیریت VPN Private:</b>\n\n"
+        f"📩 <b>پیام از طرف تیم مدیریت {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}:</b>\n\n"
         f"{text_to_send}\n\n"
         f"💬 <i>در صورت نیاز به پاسخ، می‌توانید از بخش پشتیبانی تیکت ارسال نمایید.</i>"
     )
@@ -4419,13 +4419,13 @@ async def process_admin_direct_pm(message: Message, state: FSMContext, bot: Bot,
             try:
                 await bot.send_photo(chat_id=target_tg_id, photo=message.photo[-1].file_id, caption=pm_content, parse_mode="HTML")
             except Exception:
-                safe_pm = f"📩 <b>پیام از طرف تیم مدیریت VPN Private:</b>\n\n{html.escape(text_to_send)}\n\n💬 <i>در صورت نیاز به پاسخ، می‌توانید از بخش پشتیبانی تیکت ارسال نمایید.</i>"
+                safe_pm = f"📩 <b>پیام از طرف تیم مدیریت {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}:</b>\n\n{html.escape(text_to_send)}\n\n💬 <i>در صورت نیاز به پاسخ، می‌توانید از بخش پشتیبانی تیکت ارسال نمایید.</i>"
                 await bot.send_photo(chat_id=target_tg_id, photo=message.photo[-1].file_id, caption=safe_pm, parse_mode="HTML")
         else:
             try:
                 await bot.send_message(chat_id=target_tg_id, text=pm_content, parse_mode="HTML")
             except Exception:
-                safe_pm = f"📩 <b>پیام از طرف تیم مدیریت VPN Private:</b>\n\n{html.escape(text_to_send)}\n\n💬 <i>در صورت نیاز به پاسخ، می‌توانید از بخش پشتیبانی تیکت ارسال نمایید.</i>"
+                safe_pm = f"📩 <b>پیام از طرف تیم مدیریت {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}:</b>\n\n{html.escape(text_to_send)}\n\n💬 <i>در صورت نیاز به پاسخ، می‌توانید از بخش پشتیبانی تیکت ارسال نمایید.</i>"
                 await bot.send_message(chat_id=target_tg_id, text=safe_pm, parse_mode="HTML")
 
         kb = InlineKeyboardMarkup(inline_keyboard=[

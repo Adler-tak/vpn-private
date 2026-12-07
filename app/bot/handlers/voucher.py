@@ -275,7 +275,7 @@ async def handle_lucky_wheel_command(
 
     if status.get("can_spin"):
         text = (
-            "🎡 <b>گردونه شانس و جوایز روزانه VPN Private</b> 🎁\n\n"
+            f"🎡 <b>گردونه شانس و جوایز روزانه {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}</b> 🎁\n\n"
             "هر ۲۴ ساعت یک شانس رایگان برای برنده شدن ترافیک، شارژ کیف پول و تخفیف‌های شگفت‌انگیز دارید!\n\n"
             f"<b>جوایز موجود در گردونه:</b>\n{prizes_desc}\n\n"
             "هم‌اکنون روی دکمه زیر کلیک کنید تا گردونه برای شما بچرخد! 🍀"
@@ -356,7 +356,7 @@ async def handle_gift_card_menu(
         ])
     kb = InlineKeyboardMarkup(inline_keyboard=buttons)
     text = (
-        "🎁 <b>سامانه صدور کارت هدیه تلگرامی VPN Private</b> ✨\n\n"
+        f"🎁 <b>سامانه صدور کارت هدیه تلگرامی {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}</b> ✨\n\n"
         "با خرید کارت هدیه، یک لینک و پیام شیک صادر می‌شود که می‌توانید آن را برای دوستان خود فوروارد کنید.\n"
         "دوست شما با یک کلیک روی لینک، اشتراک خود را دریافت و متصل می‌شود!\n\n"
         "لطفاً بسته مد نظر خود را جهت هدیه دادن انتخاب فرمایید:\n"
@@ -408,7 +408,7 @@ async def handle_buy_gift_product(
     share_text = res.get("share_text") or ""
     deep_link = res.get("deep_link") or ""
     encoded_url = urllib.parse.quote(deep_link, safe="")
-    encoded_text = urllib.parse.quote(str(res.get("product_name") or "کارت هدیه VPN Private"), safe="")
+    encoded_text = urllib.parse.quote(str(res.get("product_name") or f"کارت هدیه {__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name()}"), safe="")
 
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(

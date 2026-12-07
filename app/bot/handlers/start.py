@@ -141,7 +141,7 @@ async def handle_start(
             days = info.get("duration_days") or 30
 
             gift_text = (
-                f"🎁✨ <b>تبریک! شما یک کارت هدیه اشتراک VPN Private دریافت کردید!</b> ✨🎁\n\n"
+                f"🎁✨ <b>تبریک! شما یک کارت هدیه اشتراک {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())} دریافت کردید!</b> ✨🎁\n\n"
                 f"💌 <b>از طرف:</b> <code>{sender_name}</code>\n"
                 f"📝 <b>پیام هدیه‌دهنده:</b>\n<i>«{gift_note}»</i>\n\n"
                 f"📦 <b>مشخصات هدیه:</b> {prod_name} ({traffic_gb} گیگابایت - {days} روزه)\n\n"
@@ -263,7 +263,7 @@ async def handle_webapp_command(message: Message, db_user: User, bot: Bot = None
         InlineKeyboardButton(text="App", web_app=WebAppInfo(url=webapp_url))
     ]])
     await message.answer(
-        "🛍 <b>اپلیکیشن مدیریت سرویس VPN Private (Mini App)</b> 🌐✨\n\n"
+        f"🛍 <b>اپلیکیشن مدیریت سرویس {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())} (Mini App)</b> 🌐✨\n\n"
         "جهت مشاهده وضعیت حجم مصرفی، تمدید اشتراک، چرخاندن گردونه شانس و خرید کارت هدیه، روی دکمه زیر کلیک کنید: 👇",
         reply_markup=kb,
         parse_mode="HTML",
@@ -327,6 +327,7 @@ async def handle_check_channel_membership(callback: CallbackQuery, db_user: User
                 except Exception:
                     pass
 
+        kb = get_main_inline_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
         await bot.send_message(
             chat_id=callback.from_user.id,
             text=welcome_text,

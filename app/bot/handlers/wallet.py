@@ -314,7 +314,7 @@ async def handle_topup_method_selected(
         init_res = await sep_gw.request_payment(
             payment_id=str(payment.id),
             amount_irr=amount_irr,
-            description="شارژ کیف پول VPN Private",
+            description=f"شارژ کیف پول {__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name()}",
             metadata={"tracking_code": tracking_code, "phone": getattr(db_user, "phone", "")},
         )
         if init_res.status == "FAILED" or not init_res.redirect_url:
@@ -371,7 +371,7 @@ async def handle_topup_method_selected(
         init_res = await idp_gw.request_payment(
             payment_id=str(payment.id),
             amount_irr=amount_irr,
-            description="شارژ کیف پول VPN Private",
+            description=f"شارژ کیف پول {__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name()}",
             metadata={"tracking_code": tracking_code, "name": db_user.first_name or "کاربر", "phone": getattr(db_user, "phone", "")},
         )
         if init_res.status == "FAILED" or not init_res.redirect_url:
@@ -425,7 +425,7 @@ async def handle_topup_method_selected(
         init_res = await z_gw.request_payment(
             payment_id=str(payment.id),
             amount_irr=amount_irr,
-            description="شارژ کیف پول VPN Private",
+            description=f"شارژ کیف پول {__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name()}",
         )
         if init_res.status == "FAILED" or not init_res.redirect_url:
             await callback.message.answer(
@@ -485,7 +485,7 @@ async def handle_topup_method_selected(
         init_res = await s_gw.request_payment(
             payment_id=str(payment.id),
             amount_irr=amount_irr,
-            description="VPN Private Wallet Top-Up",
+            description=f"{__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name()} Wallet Top-Up",
             metadata={"tracking_code": tracking_code},
         )
         if init_res.status == "FAILED" or not init_res.redirect_url:
@@ -545,7 +545,7 @@ async def handle_topup_method_selected(
         init_res = await pm_gw.request_payment(
             payment_id=str(payment.id),
             amount_irr=amount_irr,
-            description="شارژ کیف پول VPN Private",
+            description=f"شارژ کیف پول {__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name()}",
         )
         if init_res.status == "FAILED" or not init_res.redirect_url:
             await callback.message.answer(

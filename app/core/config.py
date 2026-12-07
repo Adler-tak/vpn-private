@@ -145,6 +145,14 @@ def update_env_variable(key: str, value: Any):
         logger.info(f"Synchronized dynamic setting {key}={val_str}")
 
 
+def get_brand_name(default: str = "VPN Private") -> str:
+    """Return dynamic brand name from BRAND_NAME setting, falling back to default."""
+    val = get_live_env("BRAND_NAME", "")
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    return default
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=str(ENV_PATH),

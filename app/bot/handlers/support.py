@@ -52,7 +52,7 @@ async def open_support_center(message: Message, db_user: User, db_session: Async
 
     support_intro = get_bot_text(
         "support_guide",
-        f"🎧 <b>مرکز پشتیبانی VPN Private:</b>\n\nتیم پشتیبانی ما به صورت ۲۴ ساعته آماده پاسخگویی به سوالات و رفع مشکلات شما می‌باشد.\n\n👤 <b>آیدی پشتیبانی تلگرام:</b> @{support_username}",
+        f"🎧 <b>مرکز پشتیبانی {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}:</b>\n\nتیم پشتیبانی ما به صورت ۲۴ ساعته آماده پاسخگویی به سوالات و رفع مشکلات شما می‌باشد.\n\n👤 <b>آیدی پشتیبانی تلگرام:</b> @{support_username}",
     )
     text = f"{support_intro}\n\n"
     if tickets:
@@ -241,7 +241,7 @@ async def process_admin_ticket_reply_input(
     safe_reply_content = html.escape(reply_content)
     ticket_label = f" به تیکت #{ticket_id_str[:6].lower()}" if ticket_id_str else ""
     customer_msg = (
-        f"🎧 <b>پاسخ پشتیبانی VPN Private{ticket_label}:</b>\n\n"
+        f"🎧 <b>پاسخ پشتیبانی {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}{ticket_label}:</b>\n\n"
         f"{safe_reply_content}\n\n"
         f"💬 <i>در صورت نیاز می‌توانید مستقیماً به همین پیام پاسخ دهید.</i>"
     )
@@ -356,7 +356,7 @@ async def handle_admin_ticket_reply(
     safe_reply_content = html.escape(reply_content)
     ticket_label = f" به تیکت #{tid_match.group(1).lower()[:6]}" if tid_match else ""
     customer_msg = (
-        f"🎧 <b>پاسخ پشتیبانی VPN Private{ticket_label}:</b>\n\n"
+        f"🎧 <b>پاسخ پشتیبانی {html.escape(__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name())}{ticket_label}:</b>\n\n"
         f"{safe_reply_content}\n\n"
         f"💬 <i>در صورت نیاز می‌توانید مستقیماً به همین پیام پاسخ دهید.</i>"
     )

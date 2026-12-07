@@ -104,7 +104,7 @@ class GiftCardService:
         safe_product_name = html.escape(product.name or "")
         safe_deep_link = html.escape(deep_link)
         share_text = (
-            f"🎁✨ <b>کارت هدیه اشتراک VPN Private</b> ✨🎁\n\n"
+            f"🎁✨ <b>کارت هدیه اشتراک {__import__('app.core.config', fromlist=['get_brand_name']).get_brand_name()}</b> ✨🎁\n\n"
             f"💌 <b>از طرف:</b> {safe_sender}\n"
             f"📝 <b>پیام:</b> {safe_note}\n\n"
             f"📦 <b>بسته هدیه:</b> {safe_product_name} ({product.traffic_gb} گیگابایت - {product.duration_days} روزه)\n\n"
