@@ -9841,6 +9841,7 @@
             labels: labels,
             datasets: [{
               label: 'فروش (تومان)',
+              yAxisID: 'y',
               data: values,
               borderColor: '#6366f1',
               borderWidth: 2.5,
@@ -9880,12 +9881,12 @@
               }
             },
             scales: {
-              users: { position: 'right', beginAtZero: true, suggestedMax: 5, grid: { display: false }, ticks: { precision: 0, color: '#10b981' } },
               x: {
                 grid: { color: 'rgba(255, 255, 255, 0.05)' },
                 ticks: { color: '#94a3b8', font: { family: 'Vazirmatn', size: 10 } }
               },
               y: {
+                position: 'left',
                 beginAtZero: true,
                 min: 0,
                 suggestedMax: 100000,
@@ -9896,7 +9897,8 @@
                   font: { family: 'Vazirmatn', size: 10 },
                   callback: function(v) { return formatNumber(v); }
                 }
-              }
+              },
+              users: { position: 'right', beginAtZero: true, suggestedMax: 5, grid: { display: false }, ticks: { precision: 0, color: '#10b981' } }
             }
           }
         });
