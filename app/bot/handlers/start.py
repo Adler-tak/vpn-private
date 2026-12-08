@@ -298,6 +298,35 @@ async def handle_check_channel_membership(callback: CallbackQuery, db_user: User
             or db_user.role in (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.FINANCE, UserRole.SUPPORT)
         )
         is_reseller_user = (db_user.role == UserRole.RESELLER)
+        try:
+            raw_full_name = f"{db_user.first_name or ''} {db_user.last_name or ''}".strip() or "کاربر بدون نام"
+            full_name = html.escape(raw_full_name)
+            uname = f"@{db_user.username}" if db_user.username else "بدون یوزرنیم"
+            role_val = db_user.role.value if hasattr(db_user.role, "value") else str(db_user.role)
+            now_utc_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+            db_session.add(AuditLog(
+                actor_id=db_user.telegram_id,
+                actor_role=role_val,
+                action="USER_JOINED_CHANNEL",
+                target_type="User",
+                target_id=str(db_user.id),
+                details=f"تایید عضویت در کانال و ورود به ربات توسط {raw_full_name} ({uname})",
+            ))
+            await db_session.flush()
+
+            admin_msg = (
+                f"✅ <b>کاربر عضو کانال شد و وارد ربات گردید:</b>\n\n"
+                f"▫️ <b>نام:</b> {full_name}\n"
+                f"▫️ <b>یوزرنیم:</b> {uname}\n"
+                f"▫️ <b>شناسه عددی (Chat ID):</b> <code>{db_user.telegram_id}</code>\n"
+                f"▫️ <b>تاریخ و زمان:</b> <code>{now_utc_str}</code>"
+            )
+            if bot:
+                await notify_all_admins(bot=bot, db_session=db_session, text=admin_msg)
+        except Exception as exc:
+            logger.warning(f"Error logging channel join for {db_user.telegram_id}: {exc}")
+
         kb = get_main_inline_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
     try:
         rm_msg = await message.answer("🔄", reply_markup=ReplyKeyboardRemove())
@@ -326,6 +355,35 @@ async def handle_check_channel_membership(callback: CallbackQuery, db_user: User
                     )
                 except Exception:
                     pass
+
+        try:
+            raw_full_name = f"{db_user.first_name or ''} {db_user.last_name or ''}".strip() or "کاربر بدون نام"
+            full_name = html.escape(raw_full_name)
+            uname = f"@{db_user.username}" if db_user.username else "بدون یوزرنیم"
+            role_val = db_user.role.value if hasattr(db_user.role, "value") else str(db_user.role)
+            now_utc_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+            db_session.add(AuditLog(
+                actor_id=db_user.telegram_id,
+                actor_role=role_val,
+                action="USER_JOINED_CHANNEL",
+                target_type="User",
+                target_id=str(db_user.id),
+                details=f"تایید عضویت در کانال و ورود به ربات توسط {raw_full_name} ({uname})",
+            ))
+            await db_session.flush()
+
+            admin_msg = (
+                f"✅ <b>کاربر عضو کانال شد و وارد ربات گردید:</b>\n\n"
+                f"▫️ <b>نام:</b> {full_name}\n"
+                f"▫️ <b>یوزرنیم:</b> {uname}\n"
+                f"▫️ <b>شناسه عددی (Chat ID):</b> <code>{db_user.telegram_id}</code>\n"
+                f"▫️ <b>تاریخ و زمان:</b> <code>{now_utc_str}</code>"
+            )
+            if bot:
+                await notify_all_admins(bot=bot, db_session=db_session, text=admin_msg)
+        except Exception as exc:
+            logger.warning(f"Error logging channel join for {db_user.telegram_id}: {exc}")
 
         kb = get_main_inline_keyboard(is_admin=is_admin_user, is_reseller=is_reseller_user)
         await bot.send_message(
