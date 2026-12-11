@@ -7585,6 +7585,73 @@ async def get_balancers_live_targets(
         return {"panel_name": panel.name, "total": 0, "balancers": [], "error": "خطا در ارتباط با پنل 3X-UI"}
 
 
+class RikhtamSettingsRequest(BaseModel):
+    enabled: bool = False
+    secret: Optional[str] = None
+    register_hook: bool = True
+
+
+@router.get("/payment-gateways/rikhtam")
+async def get_rikhtam_settings(
+    request: Request,
+    admin: User = Depends(get_current_admin),
+):
+    """Get Rikhtam auto card-to-card settings."""
+    enabled_raw = await SettingsService.get_value_async("RIKHTAM_ENABLED", "false")
+    secret_raw = await SettingsService.get_value_async("RIKHTAM_SECRET", "")
+    base_url = str(request.base_url).rstrip("/")
+    if base_url.startswith("http://") and not base_url.startswith("http://127.0.0.1"):
+        base_url = "https://" + base_url[len("http://"):]
+    return {
+        "enabled": str(enabled_raw).strip().lower() == "true",
+        "has_secret": bool((secret_raw or "").strip()),
+        "webhook_url": f"{base_url}/api/payments/rikhtam/webhook",
+    }
+
+
+@router.post("/payment-gateways/rikhtam")
+async def save_rikhtam_settings(
+    req: RikhtamSettingsRequest,
+    request: Request,
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save Rikhtam settings and optionally register the webhook URL on rikhtam.com."""
+    await SettingsService.set_value("RIKHTAM_ENABLED", "true" if req.enabled else "false", category="payments")
+    if req.secret is not None and req.secret.strip():
+        await SettingsService.set_value("RIKHTAM_SECRET", req.secret.strip(), category="payments")
+
+    secret = (req.secret or "").strip() or (await SettingsService.get_value_async("RIKHTAM_SECRET", "") or "").strip()
+    base_url = str(request.base_url).rstrip("/")
+    if base_url.startswith("http://") and not base_url.startswith("http://127.0.0.1"):
+        base_url = "https://" + base_url[len("http://"):]
+    webhook_url = f"{base_url}/api/payments/rikhtam/webhook"
+
+    hook_result = None
+    if req.register_hook and secret:
+        from app.integrations.payments.rikhtam import register_rikhtam_hook
+        try:
+            hook_result = await register_rikhtam_hook(secret, webhook_url)
+        except Exception as exc:
+            hook_result = {"ok": False, "error": str(exc)}
+
+    await record_audit(
+        db,
+        action="UPDATE_RIKHTAM_SETTINGS",
+        details=f"enabled={req.enabled}, has_secret={bool(secret)}",
+        actor_id=admin.telegram_id,
+        target_type="SystemSetting",
+    )
+    await db.commit()
+    return {
+        "success": True,
+        "enabled": req.enabled,
+        "has_secret": bool(secret),
+        "webhook_url": webhook_url,
+        "hook_result": hook_result,
+    }
+
+
 @router.put("/vouchers/{voucher_id}")
 async def update_voucher_endpoint(
     voucher_id: uuid.UUID,

@@ -1084,3 +1084,89 @@ async def stripe_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     return {"status": "ok", "reference_id": final_ref}
 
 
+@router.post("/rikhtam/webhook")
+async def rikhtam_webhook(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Receive auto card-to-card deposit notifications from Rikhtam."""
+    from fastapi.responses import JSONResponse
+    from app.services.settings_service import SettingsService
+    from app.core.config import get_live_env
+    from app.integrations.payments.rikhtam import verify_rikhtam_key
+
+    form = await request.form()
+    provided_key = str(form.get("key") or "")
+    secret = (await SettingsService.get_value_async("RIKHTAM_SECRET", "") or str(get_live_env("RIKHTAM_SECRET", "") or "")).strip()
+    if not secret or not verify_rikhtam_key(provided_key, secret):
+        return JSONResponse({"ok": False, "error": "bad_key"}, status_code=403)
+
+    if str(form.get("test") or "").strip() == "1":
+        return JSONResponse({"ok": True, "message": "ok"}, status_code=200)
+
+    uid = str(form.get("uid") or "").strip()
+    raw_amt = str(form.get("amount") or form.get("amount_rial") or "0").strip()
+    try:
+        amount_val = int(float(raw_amt))
+    except Exception:
+        amount_val = 0
+
+    if uid:
+        existing_ref = f"RIKHTAM:{uid}"
+        existing = (
+            await db.execute(
+                select(Payment).where(
+                    Payment.status == PaymentStatus.PAID,
+                    Payment.reference_id == existing_ref,
+                ).limit(1)
+            )
+        ).scalars().first()
+        if existing is not None:
+            return JSONResponse({"ok": True, "invoice": str(existing.id)}, status_code=200)
+
+    payment = None
+    invoice_str = str(form.get("invoice") or "").strip()
+    if invoice_str:
+        try:
+            inv_uuid = uuid.UUID(invoice_str)
+            cand = await db.get(Payment, inv_uuid)
+            if cand is not None and cand.status == PaymentStatus.PENDING:
+                payment = cand
+        except Exception:
+            payment = None
+
+    if payment is None and amount_val > 0:
+        payment = (
+            await db.execute(
+                select(Payment)
+                .where(
+                    Payment.status == PaymentStatus.PENDING,
+                    Payment.amount_irr == amount_val,
+                )
+                .order_by(Payment.created_at.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    if payment is None:
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+
+    ref_id = f"RIKHTAM:{uid}" if uid else f"RIKHTAM:{amount_val}"
+    order_service = OrderService(db)
+    subscription = await order_service.approve_and_provision_order(
+        payment_id=payment.id,
+        reference_id=ref_id,
+        final_reference_id=ref_id,
+        admin_notes="Rikhtam Auto Card-to-Card Verification",
+        gateway_verified=True,
+    )
+    await db.commit()
+
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(
+            db, payment, subscription, ref_id, "ریختم (کارت‌به‌کارت خودکار)"
+        )
+
+    return JSONResponse({"ok": True, "invoice": str(payment.id)}, status_code=200)
+
+
