@@ -345,7 +345,7 @@ async def handle_gift_card_menu(
         return await message.answer("❌ در حال حاضر بسته‌ای برای خرید کارت هدیه تعریف نشده است.")
 
     buttons = []
-    for p in products[:6]:
+    for p in products:
         buttons.append([
             InlineKeyboardButton(
                 text=f"🎁 {p.name} ({p.traffic_gb}GB - {p.duration_days} روز) | {p.price_toman:,} تومان",

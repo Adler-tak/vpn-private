@@ -74,6 +74,8 @@ def get_live_env(key: str, default: Any = None) -> Any:
 
     # 1. Sync persistent json store first so cross-container updates (vpn-api -> vpn-bot) propagate immediately
     json_settings = _load_system_settings_json()
+    if k_upper in json_settings and json_settings[k_upper] is not None and str(json_settings[k_upper]).strip() != "":
+        return json_settings[k_upper]
 
     # 2. Database-backed settings cache check (auto-reloads when DB or JSON file mtime changes)
     try:
@@ -83,9 +85,6 @@ def get_live_env(key: str, default: Any = None) -> Any:
             return cached_val
     except Exception:
         pass
-
-    if k_upper in json_settings:
-        return json_settings[k_upper]
 
     # 3. .env file check with live mtime reload
     global _env_mtime, _env_cache
