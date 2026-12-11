@@ -7605,7 +7605,7 @@ async def get_rikhtam_settings(
     return {
         "enabled": str(enabled_raw).strip().lower() == "true",
         "has_secret": bool((secret_raw or "").strip()),
-        "webhook_url": f"{base_url}/api/payments/rikhtam/webhook",
+        "webhook_url": f"{base_url}{settings.API_V1_STR}/payments/rikhtam/webhook",
     }
 
 
@@ -7625,7 +7625,7 @@ async def save_rikhtam_settings(
     base_url = str(request.base_url).rstrip("/")
     if base_url.startswith("http://") and not base_url.startswith("http://127.0.0.1"):
         base_url = "https://" + base_url[len("http://"):]
-    webhook_url = f"{base_url}/api/payments/rikhtam/webhook"
+    webhook_url = f"{base_url}{settings.API_V1_STR}/payments/rikhtam/webhook"
 
     hook_result = None
     if req.register_hook and secret:
