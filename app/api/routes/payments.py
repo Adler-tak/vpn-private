@@ -1102,7 +1102,7 @@ async def rikhtam_webhook(
         return JSONResponse({"ok": False, "error": "bad_key"}, status_code=403)
 
     if str(form.get("test") or "").strip() == "1":
-        return JSONResponse({"ok": True, "message": "ok"}, status_code=200)
+        return JSONResponse({"ok": True, "test": True, "message": "ok"}, status_code=200)
 
     uid = str(form.get("uid") or "").strip()
     raw_amt = str(form.get("amount") or form.get("amount_rial") or "0").strip()
