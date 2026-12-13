@@ -199,6 +199,14 @@ def get_subscription_actions_keyboard(
     ])
 
     rows.append([
+        InlineKeyboardButton(text="➕ حجم اضافه", callback_data=_trim_callback_data("sub_add_gb:", sub_id_str)),
+        InlineKeyboardButton(text="⏳ زمان اضافه", callback_data=_trim_callback_data("sub_add_days:", sub_id_str)),
+    ])
+    rows.append([
+        InlineKeyboardButton(text="🔑 تغییر لینک اشتراک", callback_data=_trim_callback_data("sub_revoke:", sub_id_str)),
+        InlineKeyboardButton(text="🎁 انتقال سرویس", callback_data=_trim_callback_data("sub_transfer:", sub_id_str)),
+    ])
+    rows.append([
         InlineKeyboardButton(text="📊 بررسی ترافیک زنده", callback_data=_trim_callback_data("sub_sync:", sub_id_str)),
         InlineKeyboardButton(text="🆘 اتصال اضطراری (۲۴س)", callback_data=_trim_callback_data("sub_grace:", sub_id_str)),
     ])
@@ -236,6 +244,9 @@ def get_wallet_inline_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(text="➕ افزایش موجودی / شارژ کیف پول", callback_data="wallet_topup_start")
+            ],
+            [
+                InlineKeyboardButton(text="💸 انتقال موجودی به کاربر دیگر", callback_data="wallet_transfer_start")
             ],
             [
                 InlineKeyboardButton(text="🎁 ثبت کارت ووچر (کارت هدیه)", callback_data="voucher_redeem_start")

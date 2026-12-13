@@ -1149,3 +1149,120 @@ async def reseller_start_buy(callback: CallbackQuery, state: FSMContext, db_user
     )
     await callback.answer()
 
+
+
+from aiogram.fsm.state import State, StatesGroup
+
+
+class SelfServiceState(StatesGroup):
+    waiting_extra_gb = State()
+    waiting_extra_days = State()
+    waiting_transfer_tid = State()
+
+
+@router.callback_query(F.data.startswith("sub_revoke:"))
+async def handle_sub_revoke_uuid(callback: CallbackQuery, db_user: User, db_session: AsyncSession):
+    from app.modules.subscriptions.self_service import revoke_subscription_uuid
+
+    sub_id = callback.data.split(":", 1)[1]
+    try:
+        res = await revoke_subscription_uuid(db_session, uuid.UUID(sub_id), db_user.id)
+    except Exception as exc:
+        return await callback.answer(f"❌ {exc}", show_alert=True)
+
+    await callback.message.answer(
+        f"🔑 <b>لینک اشتراک با موفقیت تغییر یافت!</b>\n"
+        f"توکن جدید: <code>{html.escape(res['subscription_token'])}</code>\n"
+        f"UUID جدید: <code>{html.escape(res['new_uuid'])}</code>",
+        parse_mode="HTML",
+    )
+    await callback.answer("لینک اشتراک تغییر کرد ✅")
+
+
+@router.callback_query(F.data.startswith("sub_add_gb:"))
+async def handle_sub_add_gb_start(callback: CallbackQuery, state: FSMContext):
+    sub_id = callback.data.split(":", 1)[1]
+    await state.clear()
+    await state.update_data(ss_sub_id=sub_id)
+    await state.set_state(SelfServiceState.waiting_extra_gb)
+    await callback.message.answer("➕ لطفاً مقدار حجم اضافه مورد نظر (به گیگابایت، مثلاً <code>10</code>) را ارسال کنید:", parse_mode="HTML")
+    await callback.answer()
+
+
+@router.message(SelfServiceState.waiting_extra_gb)
+async def handle_sub_add_gb_amount(message: Message, state: FSMContext, db_user: User, db_session: AsyncSession):
+    from app.modules.subscriptions.self_service import add_extra_traffic
+
+    data = await state.get_data()
+    sub_id = data.get("ss_sub_id")
+    await state.clear()
+    try:
+        gb = int((message.text or "").strip())
+        res = await add_extra_traffic(db_session, uuid.UUID(str(sub_id)), db_user.id, gb)
+    except Exception as exc:
+        return await message.answer(f"❌ خطا: {html.escape(str(exc))}", parse_mode="HTML")
+
+    await message.answer(
+        f"✅ <b>{res['added_gb']} گیگابایت</b> به سرویس اضافه شد.\n"
+        f"💳 هزینه: <b>{res['cost_toman']:,} تومان</b> | موجودی فعلی: <b>{res['new_balance_toman']:,} تومان</b>",
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data.startswith("sub_add_days:"))
+async def handle_sub_add_days_start(callback: CallbackQuery, state: FSMContext):
+    sub_id = callback.data.split(":", 1)[1]
+    await state.clear()
+    await state.update_data(ss_sub_id=sub_id)
+    await state.set_state(SelfServiceState.waiting_extra_days)
+    await callback.message.answer("⏳ لطفاً تعداد روز اضافه مورد نظر (مثلاً <code>15</code>) را ارسال کنید:", parse_mode="HTML")
+    await callback.answer()
+
+
+@router.message(SelfServiceState.waiting_extra_days)
+async def handle_sub_add_days_amount(message: Message, state: FSMContext, db_user: User, db_session: AsyncSession):
+    from app.modules.subscriptions.self_service import add_extra_days
+
+    data = await state.get_data()
+    sub_id = data.get("ss_sub_id")
+    await state.clear()
+    try:
+        days = int((message.text or "").strip())
+        res = await add_extra_days(db_session, uuid.UUID(str(sub_id)), db_user.id, days)
+    except Exception as exc:
+        return await message.answer(f"❌ خطا: {html.escape(str(exc))}", parse_mode="HTML")
+
+    await message.answer(
+        f"✅ <b>{res['added_days']} روز</b> به اعتبار سرویس اضافه شد.\n"
+        f"💳 هزینه: <b>{res['cost_toman']:,} تومان</b> | موجودی فعلی: <b>{res['new_balance_toman']:,} تومان</b>",
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data.startswith("sub_transfer:"))
+async def handle_sub_transfer_start(callback: CallbackQuery, state: FSMContext):
+    sub_id = callback.data.split(":", 1)[1]
+    await state.clear()
+    await state.update_data(ss_sub_id=sub_id)
+    await state.set_state(SelfServiceState.waiting_transfer_tid)
+    await callback.message.answer("🎁 لطفاً <b>آیدی عددی تلگرام (Telegram ID)</b> کاربر مقصد را ارسال کنید:", parse_mode="HTML")
+    await callback.answer()
+
+
+@router.message(SelfServiceState.waiting_transfer_tid)
+async def handle_sub_transfer_tid(message: Message, state: FSMContext, db_user: User, db_session: AsyncSession):
+    from app.modules.subscriptions.self_service import transfer_subscription
+
+    data = await state.get_data()
+    sub_id = data.get("ss_sub_id")
+    await state.clear()
+    try:
+        tid = int((message.text or "").strip())
+        res = await transfer_subscription(db_session, uuid.UUID(str(sub_id)), db_user.id, tid)
+    except Exception as exc:
+        return await message.answer(f"❌ خطا: {html.escape(str(exc))}", parse_mode="HTML")
+
+    await message.answer(
+        f"✅ سرویس با موفقیت به کاربر با آیدی <code>{res['to_telegram_id']}</code> منتقل شد.",
+        parse_mode="HTML",
+    )

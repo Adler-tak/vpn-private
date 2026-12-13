@@ -833,3 +833,50 @@ async def handle_topup_receipt_upload(
         reply_markup=approval_kb,
     )
     logger.info(f"Broadcasted wallet top-up receipt {payment.tracking_code} to all admins.")
+
+
+from aiogram.fsm.state import State, StatesGroup
+
+
+class WalletTransferState(StatesGroup):
+    waiting_target_tid = State()
+    waiting_amount = State()
+
+
+@router.callback_query(F.data == "wallet_transfer_start")
+async def handle_wallet_transfer_start(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await state.set_state(WalletTransferState.waiting_target_tid)
+    await callback.message.answer("💸 لطفاً <b>آیدی عددی تلگرام (Telegram ID)</b> گیرنده را ارسال کنید:", parse_mode="HTML")
+    await callback.answer()
+
+
+@router.message(WalletTransferState.waiting_target_tid)
+async def handle_wallet_transfer_tid(message: Message, state: FSMContext):
+    try:
+        tid = int(to_english_digits((message.text or "").strip()))
+    except ValueError:
+        return await message.answer("❌ آیدی عددی نامعتبر است. لطفاً فقط عدد ارسال کنید.")
+    await state.update_data(transfer_tid=tid)
+    await state.set_state(WalletTransferState.waiting_amount)
+    await message.answer("💳 لطفاً مبلغ انتقال را به <b>تومان</b> (حداقل ۱,۰۰۰ تومان) ارسال کنید:", parse_mode="HTML")
+
+
+@router.message(WalletTransferState.waiting_amount)
+async def handle_wallet_transfer_amount(message: Message, state: FSMContext, db_user: User, db_session: AsyncSession):
+    from app.modules.subscriptions.self_service import transfer_wallet_balance
+
+    data = await state.get_data()
+    tid = data.get("transfer_tid")
+    await state.clear()
+    try:
+        amount = int(to_english_digits((message.text or "").strip()).replace(",", ""))
+        res = await transfer_wallet_balance(db_session, db_user.id, int(tid), amount)
+    except Exception as exc:
+        return await message.answer(f"❌ خطا: {html.escape(str(exc))}", parse_mode="HTML")
+
+    await message.answer(
+        f"✅ مبلغ <b>{res['amount_toman']:,} تومان</b> با موفقیت به کاربر <code>{res['to_telegram_id']}</code> منتقل شد.\n"
+        f"💰 موجودی فعلی شما: <b>{res['sender_balance_toman']:,} تومان</b>",
+        parse_mode="HTML",
+    )
