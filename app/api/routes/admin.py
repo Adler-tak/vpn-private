@@ -8830,3 +8830,81 @@ async def ping_server_outbound_endpoint(
         return {"server_id": server_id, "reachable": True, "latency_ms": latency_ms}
     except Exception:
         return {"server_id": server_id, "reachable": False, "latency_ms": None}
+
+
+class ResellerTenantRequest(BaseModel):
+    brand_name: str
+    discount_percent: int = 0
+    monthly_quota_toman: int = 0
+    bot_username: str = ""
+
+
+class BulkPaymentReviewRequest(BaseModel):
+    payment_ids: List[str]
+    action: str
+
+
+@router.get("/resellers/{user_id}/tenant")
+async def get_reseller_tenant_endpoint(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    _ = Depends(get_current_admin),
+):
+    from app.modules.resellers.service import get_reseller_tenant
+
+    cfg = await get_reseller_tenant(db, user_id)
+    if not cfg:
+        raise HTTPException(status_code=404, detail="Reseller tenant config not found")
+    return cfg
+
+
+@router.put("/resellers/{user_id}/tenant")
+async def upsert_reseller_tenant_endpoint(
+    user_id: str,
+    payload: ResellerTenantRequest,
+    db: AsyncSession = Depends(get_db),
+    _ = Depends(get_current_admin),
+):
+    from app.modules.resellers.service import upsert_reseller_tenant
+
+    try:
+        cfg = await upsert_reseller_tenant(
+            db,
+            user_id=user_id,
+            brand_name=payload.brand_name,
+            discount_percent=payload.discount_percent,
+            monthly_quota_toman=payload.monthly_quota_toman,
+            bot_username=payload.bot_username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, "tenant": cfg}
+
+
+@router.post("/payments/bulk-review")
+async def bulk_review_payments_endpoint(
+    payload: BulkPaymentReviewRequest,
+    db: AsyncSession = Depends(get_db),
+    _ = Depends(get_current_admin),
+):
+    from app.modules.resellers.service import bulk_review_payments
+
+    try:
+        res = await bulk_review_payments(db, payload.payment_ids, payload.action)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **res}
+
+
+@router.post("/system/backup-now")
+async def trigger_manual_backup_endpoint(
+    _ = Depends(get_current_admin),
+):
+    from pathlib import Path
+    from app.services.backup_service import create_sqlite_backup
+
+    try:
+        res = create_sqlite_backup(Path("vpn_private.db"), Path("data/backups"))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"success": True, **res}

@@ -13889,6 +13889,69 @@ ${filename}
       }
     }
   </style>
+  <!-- Ctrl+K Quick Search Modal -->
+  <div id="ctrlk-modal" class="fixed inset-0 z-50 hidden items-start justify-center bg-slate-950/75 backdrop-blur-sm pt-24 px-4" dir="rtl">
+    <div class="w-full max-w-lg rounded-2xl border border-slate-700/60 bg-slate-900/95 shadow-2xl overflow-hidden">
+      <div class="flex items-center gap-3 border-b border-slate-800 px-4 py-3">
+        <span class="text-slate-400 text-sm">🔍</span>
+        <input id="ctrlk-input" type="text" placeholder="جستجوی سریع بخش‌ها و تنظیمات (Ctrl+K)..." class="w-full bg-transparent text-sm text-slate-100 placeholder-slate-500 focus:outline-none" />
+        <kbd class="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-400 font-mono" dir="ltr">ESC</kbd>
+      </div>
+      <div id="ctrlk-results" class="max-h-72 overflow-y-auto divide-y divide-slate-800/60 p-2"></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const modal = document.getElementById('ctrlk-modal');
+      const input = document.getElementById('ctrlk-input');
+      const results = document.getElementById('ctrlk-results');
+      if (!modal || !input || !results) return;
+
+      function getNavItems() {
+        return Array.from(document.querySelectorAll('aside button, nav button, [data-tab]'))
+          .map(el => ({ el, text: (el.innerText || el.textContent || '').trim() }))
+          .filter(item => item.text.length > 0);
+      }
+
+      function render(query) {
+        const q = (query || '').trim().toLowerCase();
+        const items = getNavItems().filter(i => !q || i.text.toLowerCase().includes(q)).slice(0, 12);
+        results.innerHTML = items.length
+          ? items.map((i, idx) => `<button type="button" data-idx="${idx}" class="w-full text-right px-3 py-2.5 text-sm text-slate-200 hover:bg-slate-800/80 rounded-lg transition">${i.text}</button>`).join('')
+          : '<div class="px-3 py-4 text-center text-xs text-slate-500">موردی یافت نشد</div>';
+        Array.from(results.querySelectorAll('button[data-idx]')).forEach((btn, idx) => {
+          btn.addEventListener('click', () => {
+            items[idx].el.click();
+            closeModal();
+          });
+        });
+      }
+
+      function openModal() {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        input.value = '';
+        render('');
+        setTimeout(() => input.focus(), 20);
+      }
+
+      function closeModal() {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          modal.classList.contains('hidden') ? openModal() : closeModal();
+        } else if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+          closeModal();
+        }
+      });
+      modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+      input.addEventListener('input', () => render(input.value));
+    })();
+  </script>
 </body>
 </html>
 
