@@ -8767,3 +8767,66 @@ async def update_web_base_path(
     await db.commit()
     set_cached_web_base_path(normalized)
     return {"success": True, "web_base_path": normalized}
+
+
+class ServerMigrateRequest(BaseModel):
+    target_server_id: str
+    target_panel_id: Optional[str] = None
+    target_inbound_id: Optional[str] = None
+
+
+@router.post("/servers/{server_id}/migrate")
+async def migrate_server_subscriptions_endpoint(
+    server_id: str,
+    payload: ServerMigrateRequest,
+    db: AsyncSession = Depends(get_db),
+    _ = Depends(get_current_admin),
+):
+    from app.modules.subscriptions.migration import bulk_migrate_server_subscriptions
+
+    try:
+        res = await bulk_migrate_server_subscriptions(
+            db,
+            uuid.UUID(server_id),
+            uuid.UUID(payload.target_server_id),
+            uuid.UUID(payload.target_panel_id) if payload.target_panel_id else None,
+            uuid.UUID(payload.target_inbound_id) if payload.target_inbound_id else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **res}
+
+
+@router.get("/locations/traffic-stats")
+async def get_locations_traffic_stats_endpoint(
+    db: AsyncSession = Depends(get_db),
+    _ = Depends(get_current_admin),
+):
+    from app.modules.subscriptions.migration import get_location_traffic_stats
+
+    return {"locations": await get_location_traffic_stats(db)}
+
+
+@router.post("/servers/{server_id}/ping")
+async def ping_server_outbound_endpoint(
+    server_id: str,
+    db: AsyncSession = Depends(get_db),
+    _ = Depends(get_current_admin),
+):
+    import time
+
+    srv = await db.get(Server, uuid.UUID(server_id))
+    if not srv:
+        raise HTTPException(status_code=404, detail="Server not found")
+
+    host = srv.host
+    port = int(getattr(srv, "port", 443) or 443)
+    t0 = time.perf_counter()
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=3.0)
+        latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+        writer.close()
+        await writer.wait_closed()
+        return {"server_id": server_id, "reachable": True, "latency_ms": latency_ms}
+    except Exception:
+        return {"server_id": server_id, "reachable": False, "latency_ms": None}
