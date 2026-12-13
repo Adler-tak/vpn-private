@@ -4764,6 +4764,11 @@
             class="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500">
             <option value="3x-ui" selected>3X-UI (استاندارد Xray)</option>
             <option value="vpn-ui">VPN-UI (پشتیبانی WireGuard / AmneziaWG / OpenVPN / Xray)</option>
+            <option value="marzban">Marzban (مرزبان)</option>
+            <option value="pasarguard">PasarGuard (پاسارگارد)</option>
+            <option value="remnawave">Remnawave (رمناویو)</option>
+            <option value="hiddify">Hiddify (هیدیفای)</option>
+            <option value="s-ui">S-UI (Sing-box)</option>
           </select>
         </div>
 
@@ -4850,6 +4855,11 @@
             class="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-500">
             <option value="3x-ui">3X-UI (استاندارد Xray)</option>
             <option value="vpn-ui">VPN-UI (پشتیبانی WireGuard / AmneziaWG / OpenVPN / Xray)</option>
+            <option value="marzban">Marzban (مرزبان)</option>
+            <option value="pasarguard">PasarGuard (پاسارگارد)</option>
+            <option value="remnawave">Remnawave (رمناویو)</option>
+            <option value="hiddify">Hiddify (هیدیفای)</option>
+            <option value="s-ui">S-UI (Sing-box)</option>
           </select>
         </div>
 
@@ -13898,6 +13908,10 @@ ${filename}
         <kbd class="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-400 font-mono" dir="ltr">ESC</kbd>
       </div>
       <div id="ctrlk-results" class="max-h-72 overflow-y-auto divide-y divide-slate-800/60 p-2"></div>
+      <div class="flex items-center justify-between border-t border-slate-800 px-4 py-2 text-xs text-slate-400">
+        <span>کلید میانبر: <kbd class="rounded bg-slate-800 px-1.5 py-0.5 font-mono" dir="ltr">Ctrl+K</kbd></span>
+        <button type="button" onclick="triggerManualBackupNow()" class="rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 px-3 py-1 text-emerald-300 font-bold transition">💾 بکاپ آنی دیتابیس</button>
+      </div>
     </div>
   </div>
   <script>
@@ -13950,6 +13964,16 @@ ${filename}
       });
       modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
       input.addEventListener('input', () => render(input.value));
+      window.triggerManualBackupNow = async function () {
+        try {
+          const res = await fetch('/api/v1/admin/system/backup-now', { method: 'POST', credentials: 'include' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'خطا در بکاپ');
+          alert(`✅ بکاپ با موفقیت ایجاد شد:\n${data.backup_file}`);
+        } catch (err) {
+          alert(`❌ ${err.message}`);
+        }
+      };
     })();
   </script>
 </body>
