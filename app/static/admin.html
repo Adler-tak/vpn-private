@@ -2843,6 +2843,7 @@
                 <p>۱. برنامه رایگان <b>SMS Forwarder</b> یا <b>MacroDroid</b> را روی گوشی اندرویدی که سیم‌کارت بانک رویش هست نصب کنید.</p>
                 <p>۲. یک قانون (Rule) بسازید که پیامک‌های ورودی بانک را با متد <code class="text-white font-mono" dir="ltr">POST</code> به آدرس Webhook بالا بفرستد.</p>
                 <p>۳. هدر <code class="text-emerald-300 font-mono" dir="ltr">X-Bank-SMS-Secret: &lt;کلید امنیتی&gt;</code> را تنظیم کنید و بدنه JSON را به شکل <code class="text-emerald-300 font-mono" dir="ltr">{"sender":"{from}","text":"{msg}"}</code> قرار دهید.</p>
+                <p>۴. برای اپلیکیشن <b>android_income_sms_gateway_webhook</b> آدرس را به شکل <code class="text-emerald-300 font-mono" dir="ltr">https://&lt;domain&gt;/api/v1/payments/bank-sms/webhook?secret=&lt;SECRET&gt;</code> وارد کنید (فیلدهای <code class="font-mono" dir="ltr">from, text, sentStamp, receivedStamp, sim</code> خودکار پشتیبانی می‌شوند).</p>
               </div>
             </details>
           </div>
