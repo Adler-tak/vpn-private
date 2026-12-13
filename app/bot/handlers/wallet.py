@@ -250,6 +250,12 @@ async def handle_topup_method_selected(
     amount_irr = amount_toman * 10
 
     if method == "c2c":
+        from app.integrations.payments.bank_sms import is_auto_c2c_enabled
+        if is_auto_c2c_enabled() and amount_irr >= 100_000:
+            from app.integrations.payments.rikhtam import pick_unique_amount_irr
+            amount_irr = await pick_unique_amount_irr(db_session, amount_irr)
+            amount_toman = amount_irr // 10
+
         card_info = await get_active_bank_card_or_fallback(db_session)
         card_number = card_info["card_number"]
         card_bank_name = card_info["bank_name"]

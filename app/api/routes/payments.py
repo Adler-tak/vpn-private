@@ -1170,3 +1170,232 @@ async def rikhtam_webhook(
     return JSONResponse({"ok": True, "invoice": str(payment.id)}, status_code=200)
 
 
+@router.post("/bank-sms/webhook")
+async def bank_sms_webhook(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Receive self-hosted Android SMS Forwarder / MacroDroid bank deposit notifications."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.settings_service import SettingsService
+    from app.core.config import get_live_env
+    from app.database.models.audit import AuditLog
+    from app.integrations.payments.bank_sms import (
+        verify_bank_sms_secret,
+        is_sender_allowed,
+        normalize_sms_text,
+        parse_bank_deposit_sms,
+        build_bank_sms_reference_id,
+    )
+
+    payload: dict = {}
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        try:
+            body_json = await request.json()
+            if isinstance(body_json, dict):
+                payload = body_json
+        except Exception:
+            payload = {}
+    else:
+        try:
+            form = await request.form()
+            payload = dict(form)
+        except Exception:
+            try:
+                body_json = await request.json()
+                if isinstance(body_json, dict):
+                    payload = body_json
+            except Exception:
+                payload = {}
+
+    qp = request.query_params
+    auth_header = (request.headers.get("authorization") or "").strip()
+    bearer_secret = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+    provided_secret = str(
+        request.headers.get("x-bank-sms-secret")
+        or request.headers.get("x-webhook-secret")
+        or bearer_secret
+        or qp.get("secret")
+        or qp.get("key")
+        or payload.get("secret")
+        or payload.get("key")
+        or payload.get("token")
+        or ""
+    ).strip()
+
+    expected_secret = (
+        await SettingsService.get_value_async("BANK_SMS_SECRET", "")
+        or str(get_live_env("BANK_SMS_SECRET", "") or "")
+    ).strip()
+    if not expected_secret or not verify_bank_sms_secret(provided_secret, expected_secret):
+        return JSONResponse({"ok": False, "error": "bad_secret"}, status_code=403)
+
+    text_val = str(
+        payload.get("text")
+        or payload.get("message")
+        or payload.get("msg")
+        or payload.get("body")
+        or payload.get("sms")
+        or payload.get("content")
+        or payload.get("sms_body")
+        or ""
+    )
+    sender_val = str(
+        payload.get("sender")
+        or payload.get("from")
+        or payload.get("phone")
+        or payload.get("address")
+        or payload.get("number")
+        or payload.get("in_number")
+        or ""
+    )
+    uid_val = str(payload.get("uid") or payload.get("id") or payload.get("msg_id") or "")
+    ts_val = str(payload.get("timestamp") or payload.get("received_at") or payload.get("time") or "")
+    test_flag = str(payload.get("test") or qp.get("test") or "").strip().lower()
+
+    parsed = parse_bank_deposit_sms(text_val, sender=sender_val)
+    if test_flag in ("1", "true", "yes"):
+        return JSONResponse(
+            {
+                "ok": True,
+                "test": True,
+                "parsed": {
+                    "is_deposit": parsed.is_deposit,
+                    "amount_irr": parsed.amount_irr,
+                    "amount_toman": parsed.amount_toman,
+                    "unit": parsed.unit,
+                    "bank_name": parsed.bank_name,
+                    "reference_code": parsed.reference_code,
+                    "reject_reason": parsed.reject_reason,
+                },
+            },
+            status_code=200,
+        )
+
+    enabled_raw = (
+        await SettingsService.get_value_async("BANK_SMS_ENABLED", "false")
+        or str(get_live_env("BANK_SMS_ENABLED", "false") or "false")
+    )
+    if str(enabled_raw).strip().lower() != "true":
+        return JSONResponse({"ok": False, "error": "disabled"}, status_code=403)
+
+    allowed_senders = (
+        await SettingsService.get_value_async("BANK_SMS_ALLOWED_SENDERS", "")
+        or str(get_live_env("BANK_SMS_ALLOWED_SENDERS", "") or "")
+    )
+    if not is_sender_allowed(sender_val, str(allowed_senders)):
+        return JSONResponse({"ok": False, "error": "sender_not_allowed"}, status_code=403)
+
+    if not parsed.is_deposit:
+        return JSONResponse(
+            {"ok": True, "ignored": True, "reason": parsed.reject_reason},
+            status_code=200,
+        )
+
+    norm_text = normalize_sms_text(text_val)
+    ref_id = build_bank_sms_reference_id(
+        uid=uid_val,
+        sender=sender_val,
+        amount_irr=parsed.amount_irr,
+        normalized_text=norm_text,
+        timestamp=ts_val,
+    )
+
+    existing = (
+        await db.execute(
+            select(Payment)
+            .where(
+                Payment.status == PaymentStatus.PAID,
+                Payment.reference_id == ref_id,
+            )
+            .limit(1)
+        )
+    ).scalars().first()
+    if existing is not None:
+        return JSONResponse(
+            {"ok": True, "duplicate": True, "invoice": str(existing.id)},
+            status_code=200,
+        )
+
+    win_raw = (
+        await SettingsService.get_value_async("BANK_SMS_MATCH_WINDOW_MINUTES", "180")
+        or str(get_live_env("BANK_SMS_MATCH_WINDOW_MINUTES", "180") or "180")
+    )
+    try:
+        window_minutes = max(5, min(1440, int(win_raw)))
+    except Exception:
+        window_minutes = 180
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
+
+    payment = (
+        await db.execute(
+            select(Payment)
+            .where(
+                Payment.status == PaymentStatus.PENDING,
+                Payment.provider == PaymentMethod.CARD_TO_CARD,
+                Payment.amount_irr == parsed.amount_irr,
+                Payment.created_at >= cutoff,
+            )
+            .order_by(Payment.created_at.desc())
+            .limit(1)
+        )
+    ).scalars().first()
+
+    if payment is None:
+        db.add(
+            AuditLog(
+                actor_role="SYSTEM",
+                action="BANK_SMS_UNMATCHED",
+                target_type="Payment",
+                details=f"واریز {parsed.amount_toman:,} تومان ({parsed.bank_name}) از {sender_val or 'نامشخص'} بدون فاکتور منطبق",
+            )
+        )
+        await db.commit()
+        return JSONResponse(
+            {
+                "ok": True,
+                "matched": False,
+                "amount_irr": parsed.amount_irr,
+                "amount_toman": parsed.amount_toman,
+                "bank": parsed.bank_name,
+            },
+            status_code=200,
+        )
+
+    order_service = OrderService(db)
+    subscription = await order_service.approve_and_provision_order(
+        payment_id=payment.id,
+        reference_id=ref_id,
+        final_reference_id=ref_id,
+        admin_notes=f"Bank SMS Auto Verification ({parsed.bank_name})",
+        gateway_verified=True,
+    )
+    db.add(
+        AuditLog(
+            actor_role="SYSTEM",
+            action="BANK_SMS_AUTO_APPROVED",
+            target_type="Payment",
+            target_id=str(payment.id),
+            details=f"تایید خودکار {parsed.amount_toman:,} تومان از {parsed.bank_name} ({ref_id})",
+        )
+    )
+    await db.commit()
+
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(
+            db, payment, subscription, ref_id, f"کارت‌به‌کارت خودکار ({parsed.bank_name})"
+        )
+
+    return JSONResponse(
+        {
+            "ok": True,
+            "matched": True,
+            "invoice": str(payment.id),
+            "amount_irr": parsed.amount_irr,
+            "bank": parsed.bank_name,
+        },
+        status_code=200,
+    )
+
+

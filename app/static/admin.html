@@ -2651,6 +2651,92 @@
               </button>
             </div>
           </div>
+
+          <!-- Self-Hosted Bank SMS Auto Card-to-Card Integration -->
+          <div class="p-6 rounded-2xl glass-card space-y-5 border border-emerald-500/25">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+              <div>
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                  <i class="bi bi-phone-vibrate text-emerald-400"></i>
+                  <span>تایید خودکار کارت‌به‌کارت اختصاصی (پیامک بانکی گوشی)</span>
+                </h3>
+                <p class="text-[11px] text-slate-400 mt-1">بدون نیاز به سایت واسط — دریافت مستقیم پیامک واریز بانک‌های ایران از گوشی اندروید شما با SMS Forwarder یا MacroDroid</p>
+              </div>
+              <button type="button" id="btn-bank-sms-toggle" onclick="toggleBankSmsEnabled()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-slate-800/90 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-slate-200">
+                <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+                <span>خاموش (غیرفعال)</span>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div class="space-y-1.5">
+                <label class="text-slate-300 font-semibold block">آدرس Webhook اختصاصی (برای تنظیم در گوشی)</label>
+                <div class="flex items-center gap-2">
+                  <input type="text" id="bank-sms-webhook-url" dir="ltr" readonly class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-emerald-300 font-mono text-xs">
+                  <button type="button" onclick="copyRawText(document.getElementById('bank-sms-webhook-url')?.value || '', 'آدرس Webhook')" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0" title="کپی آدرس">
+                    <i class="bi bi-clipboard"></i>
+                  </button>
+                </div>
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-slate-300 font-semibold block">کلید امنیتی Webhook (Secret Key)</label>
+                <div class="flex items-center gap-2">
+                  <input type="text" id="bank-sms-secret-input" dir="ltr" placeholder="کلید امنیتی دلخواه یا تولید خودکار" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-white font-mono text-xs focus:border-emerald-500 focus:outline-none">
+                  <button type="button" onclick="saveBankSmsSettings(true)" class="px-3 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-bold shrink-0" title="تولید کلید تصادفی امن">
+                    <i class="bi bi-key-fill"></i>
+                  </button>
+                  <button type="button" onclick="copyRawText(document.getElementById('bank-sms-secret-input')?.value || '', 'کلید امنیتی')" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0" title="کپی کلید">
+                    <i class="bi bi-clipboard"></i>
+                  </button>
+                </div>
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-slate-300 font-semibold block">شماره‌های مجاز فرستنده (اختیاری، با کاما جدا کنید)</label>
+                <input type="text" id="bank-sms-allowed-senders" dir="ltr" placeholder="مثلاً: BankMellat, +98300017, BluBank (خالی = همه)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-white font-mono text-xs focus:border-emerald-500 focus:outline-none">
+              </div>
+              <div class="space-y-1.5">
+                <label class="text-slate-300 font-semibold block">بازه زمانی تطبیق فاکتور (دقیقه)</label>
+                <input type="number" id="bank-sms-match-window" dir="ltr" min="5" max="1440" value="180" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-white font-mono text-xs focus:border-emerald-500 focus:outline-none">
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span class="text-[11px] text-slate-400">هدر احراز هویت: <code class="text-emerald-300 font-mono" dir="ltr">X-Bank-SMS-Secret</code> یا فیلد <code class="text-emerald-300 font-mono" dir="ltr">secret</code> در JSON/Form</span>
+              <button type="button" onclick="saveBankSmsSettings(false)" id="btn-save-bank-sms" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition flex items-center gap-2">
+                <i class="bi bi-check2-circle"></i>
+                <span>ذخیره تنظیمات پیامک بانکی</span>
+              </button>
+            </div>
+
+            <!-- Live SMS Parser Tester -->
+            <div class="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3 text-xs">
+              <div class="font-bold text-slate-200 flex items-center gap-2">
+                <i class="bi bi-bug text-sky-400"></i>
+                <span>تست زنده پارسر پیامک بانکی (بدون تغییر در دیتابیس)</span>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input type="text" id="bank-sms-test-sender" dir="ltr" placeholder="نام/شماره فرستنده (اختیاری)" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-xs">
+                <input type="text" id="bank-sms-test-text" dir="auto" placeholder="متن پیامک واریز بانک را اینجا پیست کنید..." class="md:col-span-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs">
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div id="bank-sms-test-result" class="text-[11px] text-slate-400">نتیجه پارس اینجا نمایش داده می‌شود.</div>
+                <button type="button" onclick="testBankSmsParser()" class="px-4 py-2 rounded-xl bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 font-bold text-xs flex items-center gap-1.5">
+                  <i class="bi bi-play-fill"></i>
+                  <span>تست پارس پیامک</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Mobile App Setup Guide -->
+            <details class="p-4 rounded-xl bg-slate-950/50 border border-slate-800/80 text-xs text-slate-300">
+              <summary class="cursor-pointer font-bold text-emerald-300 select-none">📱 راهنمای اتصال سریع گوشی اندروید (SMS Forwarder / MacroDroid)</summary>
+              <div class="mt-3 space-y-2 text-[11px] leading-relaxed text-slate-400">
+                <p>۱. برنامه رایگان <b>SMS Forwarder</b> یا <b>MacroDroid</b> را روی گوشی اندرویدی که سیم‌کارت بانک رویش هست نصب کنید.</p>
+                <p>۲. یک قانون (Rule) بسازید که پیامک‌های ورودی بانک را با متد <code class="text-white font-mono" dir="ltr">POST</code> به آدرس Webhook بالا بفرستد.</p>
+                <p>۳. هدر <code class="text-emerald-300 font-mono" dir="ltr">X-Bank-SMS-Secret: &lt;کلید امنیتی&gt;</code> را تنظیم کنید و بدنه JSON را به شکل <code class="text-emerald-300 font-mono" dir="ltr">{"sender":"{from}","text":"{msg}"}</code> قرار دهید.</p>
+              </div>
+            </details>
+          </div>
         </div>
 
         <!-- TAB 10: VOUCHER CARDS (کارت‌ها و کدهای ووچر) -->
@@ -5991,6 +6077,7 @@
         loadBankCards();
         loadPaymentGateways();
         if (typeof loadRikhtamSettings === 'function') loadRikhtamSettings();
+        if (typeof loadBankSmsSettings === 'function') loadBankSmsSettings();
       }
       else if (currentTab === 'vouchers') {
         loadVouchers();
@@ -6057,6 +6144,7 @@
           typeof loadPaymentDetails === 'function' ? loadPaymentDetails() : Promise.resolve(),
           typeof loadBankCards === 'function' ? loadBankCards() : Promise.resolve(),
           typeof loadPaymentGateways === 'function' ? loadPaymentGateways() : Promise.resolve(),
+          typeof loadBankSmsSettings === 'function' ? loadBankSmsSettings() : Promise.resolve(),
           typeof loadResellers === 'function' ? loadResellers() : Promise.resolve(),
           typeof loadReferrals === 'function' ? loadReferrals() : Promise.resolve(),
           typeof loadLuckyWheelConfig === 'function' ? loadLuckyWheelConfig() : Promise.resolve(),
@@ -11326,6 +11414,103 @@ ${filename}
         showToast('خطا در ذخیره تنظیمات ریختم', 'error');
       } finally {
         if (btn) btn.disabled = false;
+      }
+    }
+
+    let _bankSmsEnabled = false;
+
+    function _renderBankSmsToggleBtn() {
+      const btn = document.getElementById('btn-bank-sms-toggle');
+      if (!btn) return;
+      if (_bankSmsEnabled) {
+        btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30';
+        btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>روشن (فعال)</span>';
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-slate-800/90 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-slate-200';
+        btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-slate-500"></span><span>خاموش (غیرفعال)</span>';
+      }
+    }
+
+    function toggleBankSmsEnabled() {
+      _bankSmsEnabled = !_bankSmsEnabled;
+      _renderBankSmsToggleBtn();
+    }
+
+    async function loadBankSmsSettings() {
+      try {
+        const data = await apiFetch('/payment-gateways/bank-sms');
+        if (!data) return;
+        _bankSmsEnabled = !!data.enabled;
+        _renderBankSmsToggleBtn();
+        const hookEl = document.getElementById('bank-sms-webhook-url');
+        const secretEl = document.getElementById('bank-sms-secret-input');
+        const sendersEl = document.getElementById('bank-sms-allowed-senders');
+        const winEl = document.getElementById('bank-sms-match-window');
+        if (hookEl) hookEl.value = data.webhook_url || '';
+        if (secretEl && data.has_secret && !secretEl.value) secretEl.placeholder = '•••••••• (ذخیره شده - برای تغییر وارد کنید)';
+        if (sendersEl) sendersEl.value = data.allowed_senders || '';
+        if (winEl) winEl.value = data.match_window_minutes || 180;
+      } catch (e) {
+        console.warn('Bank SMS load error:', e);
+      }
+    }
+
+    async function saveBankSmsSettings(generateSecret = false) {
+      const btn = document.getElementById('btn-save-bank-sms');
+      if (btn) btn.disabled = true;
+      try {
+        const secretVal = document.getElementById('bank-sms-secret-input')?.value?.trim() || null;
+        const allowedSenders = document.getElementById('bank-sms-allowed-senders')?.value?.trim() || '';
+        const matchWindow = parseInt(document.getElementById('bank-sms-match-window')?.value || '180', 10) || 180;
+        const res = await apiFetch('/payment-gateways/bank-sms', {
+          method: 'POST',
+          body: JSON.stringify({
+            enabled: _bankSmsEnabled,
+            secret: generateSecret ? null : secretVal,
+            generate_secret: !!generateSecret,
+            allowed_senders: allowedSenders,
+            match_window_minutes: matchWindow
+          })
+        });
+        if (res && res.success) {
+          if (res.generated_secret) {
+            const secretEl = document.getElementById('bank-sms-secret-input');
+            if (secretEl) secretEl.value = res.generated_secret;
+            showToast('کلید امنیتی جدید تولید و ذخیره شد (کپی کنید)', 'success');
+          } else {
+            showToast('تنظیمات پیامک بانکی با موفقیت ذخیره شد', 'success');
+          }
+          await loadBankSmsSettings();
+        }
+      } catch (e) {
+        showToast(e.message || 'خطا در ذخیره تنظیمات پیامک بانکی', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function testBankSmsParser() {
+      const text = document.getElementById('bank-sms-test-text')?.value?.trim() || '';
+      const sender = document.getElementById('bank-sms-test-sender')?.value?.trim() || '';
+      const resEl = document.getElementById('bank-sms-test-result');
+      if (!text) {
+        showToast('لطفاً متن پیامک را وارد کنید', 'error');
+        return;
+      }
+      try {
+        const res = await apiFetch('/payment-gateways/bank-sms/test-parse', {
+          method: 'POST',
+          body: JSON.stringify({ text, sender })
+        });
+        if (resEl) {
+          if (res.is_deposit) {
+            resEl.innerHTML = `<span class="text-emerald-400 font-bold">✅ واریز شناسایی شد: ${formatNumber(res.amount_toman)} تومان (${formatNumber(res.amount_irr)} ریال) — ${escapeHtml(res.bank_name)}</span>`;
+          } else {
+            resEl.innerHTML = `<span class="text-rose-400 font-bold">❌ رد شد (${escapeHtml(res.reject_reason || 'نامعتبر')})</span>`;
+          }
+        }
+      } catch (e) {
+        if (resEl) resEl.innerHTML = `<span class="text-rose-400">${escapeHtml(e.message || 'خطا در تست')}</span>`;
       }
     }
 

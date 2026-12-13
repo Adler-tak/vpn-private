@@ -7652,6 +7652,133 @@ async def save_rikhtam_settings(
     }
 
 
+class BankSmsSettingsRequest(BaseModel):
+    enabled: bool = False
+    secret: Optional[str] = None
+    generate_secret: bool = False
+    allowed_senders: str = ""
+    match_window_minutes: int = Field(default=180, ge=5, le=1440)
+
+
+class BankSmsTestParseRequest(BaseModel):
+    text: str
+    sender: str = ""
+
+
+@router.get("/payment-gateways/bank-sms")
+async def get_bank_sms_settings(
+    request: Request,
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get self-hosted Bank SMS auto card-to-card settings and recent logs."""
+    _require_super_admin(admin)
+    enabled_raw = await SettingsService.get_value_async("BANK_SMS_ENABLED", "false")
+    secret_raw = await SettingsService.get_value_async("BANK_SMS_SECRET", "")
+    allowed_raw = await SettingsService.get_value_async("BANK_SMS_ALLOWED_SENDERS", "")
+    win_raw = await SettingsService.get_value_async("BANK_SMS_MATCH_WINDOW_MINUTES", "180")
+    try:
+        win_minutes = max(5, min(1440, int(win_raw or 180)))
+    except Exception:
+        win_minutes = 180
+
+    base_url = str(request.base_url).rstrip("/")
+    if base_url.startswith("http://") and not base_url.startswith("http://127.0.0.1"):
+        base_url = "https://" + base_url[len("http://"):]
+
+    logs_res = await db.execute(
+        select(AuditLog)
+        .where(AuditLog.action.in_(["BANK_SMS_AUTO_APPROVED", "BANK_SMS_UNMATCHED"]))
+        .order_by(AuditLog.created_at.desc())
+        .limit(10)
+    )
+    recent_logs = [
+        {
+            "action": log.action,
+            "details": log.details,
+            "target_id": log.target_id,
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+        }
+        for log in logs_res.scalars().all()
+    ]
+
+    return {
+        "enabled": str(enabled_raw).strip().lower() == "true",
+        "has_secret": bool((secret_raw or "").strip()),
+        "webhook_url": f"{base_url}{settings.API_V1_STR}/payments/bank-sms/webhook",
+        "allowed_senders": str(allowed_raw or ""),
+        "match_window_minutes": win_minutes,
+        "recent_logs": recent_logs,
+    }
+
+
+@router.post("/payment-gateways/bank-sms")
+async def save_bank_sms_settings(
+    req: BankSmsSettingsRequest,
+    request: Request,
+    admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save self-hosted Bank SMS auto card-to-card settings."""
+    _require_super_admin(admin)
+    await SettingsService.set_value("BANK_SMS_ENABLED", "true" if req.enabled else "false", category="payments")
+    await SettingsService.set_value("BANK_SMS_ALLOWED_SENDERS", (req.allowed_senders or "").strip(), category="payments")
+    await SettingsService.set_value("BANK_SMS_MATCH_WINDOW_MINUTES", str(req.match_window_minutes), category="payments")
+
+    generated_secret = None
+    if req.generate_secret:
+        generated_secret = secrets.token_hex(24)
+        await SettingsService.set_value("BANK_SMS_SECRET", generated_secret, category="payments")
+    elif req.secret is not None and req.secret.strip():
+        await SettingsService.set_value("BANK_SMS_SECRET", req.secret.strip(), category="payments")
+
+    secret_val = generated_secret or (await SettingsService.get_value_async("BANK_SMS_SECRET", "") or "").strip()
+    base_url = str(request.base_url).rstrip("/")
+    if base_url.startswith("http://") and not base_url.startswith("http://127.0.0.1"):
+        base_url = "https://" + base_url[len("http://"):]
+    webhook_url = f"{base_url}{settings.API_V1_STR}/payments/bank-sms/webhook"
+
+    await record_audit(
+        db,
+        action="UPDATE_BANK_SMS_SETTINGS",
+        details=f"enabled={req.enabled}, has_secret={bool(secret_val)}, window={req.match_window_minutes}m",
+        actor_id=admin.telegram_id,
+        target_type="SystemSetting",
+    )
+    await db.commit()
+
+    resp = {
+        "success": True,
+        "enabled": req.enabled,
+        "has_secret": bool(secret_val),
+        "webhook_url": webhook_url,
+        "allowed_senders": (req.allowed_senders or "").strip(),
+        "match_window_minutes": req.match_window_minutes,
+    }
+    if generated_secret:
+        resp["generated_secret"] = generated_secret
+    return resp
+
+
+@router.post("/payment-gateways/bank-sms/test-parse")
+async def test_parse_bank_sms(
+    req: BankSmsTestParseRequest,
+    admin: User = Depends(get_current_admin),
+):
+    """Test Iranian bank SMS parser without touching database."""
+    from app.integrations.payments.bank_sms import parse_bank_deposit_sms
+    parsed = parse_bank_deposit_sms(req.text, sender=req.sender)
+    return {
+        "is_deposit": parsed.is_deposit,
+        "amount_irr": parsed.amount_irr,
+        "amount_toman": parsed.amount_toman,
+        "unit": parsed.unit,
+        "bank_name": parsed.bank_name,
+        "reference_code": parsed.reference_code,
+        "reject_reason": parsed.reject_reason,
+    }
+
+
 @router.put("/vouchers/{voucher_id}")
 async def update_voucher_endpoint(
     voucher_id: uuid.UUID,

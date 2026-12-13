@@ -249,8 +249,8 @@ class OrderService:
         await self.session.flush()
 
         if method == PaymentMethod.CARD_TO_CARD:
-            from app.core.config import get_live_env
-            if str(get_live_env("RIKHTAM_ENABLED", "false")).strip().lower() == "true" and payment.amount_irr >= 100_000:
+            from app.integrations.payments.bank_sms import is_auto_c2c_enabled
+            if is_auto_c2c_enabled() and payment.amount_irr >= 100_000:
                 from app.integrations.payments.rikhtam import pick_unique_amount_irr
                 payment.amount_irr = await pick_unique_amount_irr(self.session, payment.amount_irr)
                 await self.session.flush()

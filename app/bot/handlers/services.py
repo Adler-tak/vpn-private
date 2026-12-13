@@ -697,6 +697,12 @@ async def handle_sub_renew_c2c(
         price_toman = FlashSaleService.calculate_discounted_price(price_toman)
 
     price_irr = price_toman * 10
+    from app.integrations.payments.bank_sms import is_auto_c2c_enabled
+    if is_auto_c2c_enabled() and price_irr >= 100_000:
+        from app.integrations.payments.rikhtam import pick_unique_amount_irr
+        price_irr = await pick_unique_amount_irr(db_session, price_irr)
+        price_toman = price_irr // 10
+
     payment_id = uuid.uuid4()
     tracking_code = f"REN-{secrets.token_hex(4).upper()}"
 
