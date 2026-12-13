@@ -2668,7 +2668,7 @@
               <div class="p-5 rounded-xl bg-[#121215] border border-[#27272a] space-y-3.5">
                 <div class="flex items-center justify-between pb-2.5 border-b border-[#27272a]">
                   <span class="text-[15px] font-semibold text-[#fafafa]">Zibal (زیبال)</span>
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]">آنلاین</span>
+                  <span id="gw-zibal-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]"><span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span><span>روشن (فعال)</span></span>
                 </div>
                 <div>
                   <label for="gw-zibal-title" class="block text-xs font-medium text-[#a1a1aa] mb-1.5">عنوان نمایشی</label>
@@ -2688,13 +2688,20 @@
                     <input id="gw-zibal-max" type="number" placeholder="0" dir="ltr" class="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-[#27272a] text-[13px] text-[#fafafa] font-mono focus:border-[#06b6d4] focus:outline-none" />
                   </div>
                 </div>
+                <div class="flex items-center justify-between pt-1">
+                  <span class="text-xs font-medium text-[#fafafa]">وضعیت درگاه</span>
+                  <div class="flex items-center gap-2">
+                    <input type="checkbox" id="gw-zibal-enabled" checked class="hidden" />
+                    <button type="button" id="gw-zibal-switch" dir="ltr" onclick="advToggleGatewaySwitch('zibal')" class="w-10 h-5 rounded-full bg-[#06b6d4] p-0.5 flex items-center justify-end transition-all cursor-pointer"><span class="w-4 h-4 rounded-full bg-[#fafafa] shadow"></span></button>
+                  </div>
+                </div>
                 <button type="button" onclick="advSaveSingleGateway('zibal', this)" class="w-full py-2 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] text-[13px] font-semibold transition disabled:opacity-50">ذخیره زیبال</button>
               </div>
 
               <div class="p-5 rounded-xl bg-[#121215] border border-[#27272a] space-y-3.5">
                 <div class="flex items-center justify-between pb-2.5 border-b border-[#27272a]">
                   <span class="text-[15px] font-semibold text-[#fafafa]">AqayePardakht (آقای پرداخت)</span>
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]">آنلاین</span>
+                  <span id="gw-aqayepardakht-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]"><span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span><span>روشن (فعال)</span></span>
                 </div>
                 <div>
                   <label for="gw-aqayepardakht-title" class="block text-xs font-medium text-[#a1a1aa] mb-1.5">عنوان نمایشی</label>
@@ -2714,13 +2721,20 @@
                     <input id="gw-aqayepardakht-max" type="number" placeholder="0" dir="ltr" class="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-[#27272a] text-[13px] text-[#fafafa] font-mono focus:border-[#06b6d4] focus:outline-none" />
                   </div>
                 </div>
+                <div class="flex items-center justify-between pt-1">
+                  <span class="text-xs font-medium text-[#fafafa]">وضعیت درگاه</span>
+                  <div class="flex items-center gap-2">
+                    <input type="checkbox" id="gw-aqayepardakht-enabled" checked class="hidden" />
+                    <button type="button" id="gw-aqayepardakht-switch" dir="ltr" onclick="advToggleGatewaySwitch('aqayepardakht')" class="w-10 h-5 rounded-full bg-[#06b6d4] p-0.5 flex items-center justify-end transition-all cursor-pointer"><span class="w-4 h-4 rounded-full bg-[#fafafa] shadow"></span></button>
+                  </div>
+                </div>
                 <button type="button" onclick="advSaveSingleGateway('aqayepardakht', this)" class="w-full py-2 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] text-[13px] font-semibold transition disabled:opacity-50">ذخیره آقای پرداخت</button>
               </div>
 
               <div class="p-5 rounded-xl bg-[#121215] border border-[#27272a] space-y-3.5">
                 <div class="flex items-center justify-between pb-2.5 border-b border-[#27272a]">
                   <span class="text-[15px] font-semibold text-[#fafafa]">Vandar (وندار)</span>
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]">آنلاین</span>
+                  <span id="gw-vandar-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]"><span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span><span>روشن (فعال)</span></span>
                 </div>
                 <div>
                   <label for="gw-vandar-title" class="block text-xs font-medium text-[#a1a1aa] mb-1.5">عنوان نمایشی</label>
@@ -2740,13 +2754,20 @@
                     <input id="gw-vandar-max" type="number" placeholder="0" dir="ltr" class="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-[#27272a] text-[13px] text-[#fafafa] font-mono focus:border-[#06b6d4] focus:outline-none" />
                   </div>
                 </div>
+                <div class="flex items-center justify-between pt-1">
+                  <span class="text-xs font-medium text-[#fafafa]">وضعیت درگاه</span>
+                  <div class="flex items-center gap-2">
+                    <input type="checkbox" id="gw-vandar-enabled" checked class="hidden" />
+                    <button type="button" id="gw-vandar-switch" dir="ltr" onclick="advToggleGatewaySwitch('vandar')" class="w-10 h-5 rounded-full bg-[#06b6d4] p-0.5 flex items-center justify-end transition-all cursor-pointer"><span class="w-4 h-4 rounded-full bg-[#fafafa] shadow"></span></button>
+                  </div>
+                </div>
                 <button type="button" onclick="advSaveSingleGateway('vandar', this)" class="w-full py-2 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] text-[13px] font-semibold transition disabled:opacity-50">ذخیره وندار</button>
               </div>
 
               <div class="p-5 rounded-xl bg-[#121215] border border-[#27272a] space-y-3.5">
                 <div class="flex items-center justify-between pb-2.5 border-b border-[#27272a]">
                   <span class="text-[15px] font-semibold text-[#fafafa]">PayPing (پی‌پینگ)</span>
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]">آنلاین</span>
+                  <span id="gw-payping-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]"><span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span><span>روشن (فعال)</span></span>
                 </div>
                 <div>
                   <label for="gw-payping-title" class="block text-xs font-medium text-[#a1a1aa] mb-1.5">عنوان نمایشی</label>
@@ -2766,13 +2787,20 @@
                     <input id="gw-payping-max" type="number" placeholder="0" dir="ltr" class="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-[#27272a] text-[13px] text-[#fafafa] font-mono focus:border-[#06b6d4] focus:outline-none" />
                   </div>
                 </div>
+                <div class="flex items-center justify-between pt-1">
+                  <span class="text-xs font-medium text-[#fafafa]">وضعیت درگاه</span>
+                  <div class="flex items-center gap-2">
+                    <input type="checkbox" id="gw-payping-enabled" checked class="hidden" />
+                    <button type="button" id="gw-payping-switch" dir="ltr" onclick="advToggleGatewaySwitch('payping')" class="w-10 h-5 rounded-full bg-[#06b6d4] p-0.5 flex items-center justify-end transition-all cursor-pointer"><span class="w-4 h-4 rounded-full bg-[#fafafa] shadow"></span></button>
+                  </div>
+                </div>
                 <button type="button" onclick="advSaveSingleGateway('payping', this)" class="w-full py-2 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] text-[13px] font-semibold transition disabled:opacity-50">ذخیره پی‌پینگ</button>
               </div>
 
               <div class="p-5 rounded-xl bg-[#121215] border border-[#27272a] space-y-3.5">
                 <div class="flex items-center justify-between pb-2.5 border-b border-[#27272a]">
                   <span class="text-[15px] font-semibold text-[#fafafa]">NOWPayments (کریپتو)</span>
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#06b6d4]/15 text-[#06b6d4]">ارز دیجیتال</span>
+                  <span id="gw-nowpayments-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]"><span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span><span>روشن (فعال)</span></span>
                 </div>
                 <div>
                   <label for="gw-nowpayments-title" class="block text-xs font-medium text-[#a1a1aa] mb-1.5">عنوان نمایشی</label>
@@ -2792,6 +2820,13 @@
                     <input id="gw-nowpayments-max" type="number" placeholder="0" dir="ltr" class="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-[#27272a] text-[13px] text-[#fafafa] font-mono focus:border-[#06b6d4] focus:outline-none" />
                   </div>
                 </div>
+                <div class="flex items-center justify-between pt-1">
+                  <span class="text-xs font-medium text-[#fafafa]">وضعیت درگاه</span>
+                  <div class="flex items-center gap-2">
+                    <input type="checkbox" id="gw-nowpayments-enabled" checked class="hidden" />
+                    <button type="button" id="gw-nowpayments-switch" dir="ltr" onclick="advToggleGatewaySwitch('nowpayments')" class="w-10 h-5 rounded-full bg-[#06b6d4] p-0.5 flex items-center justify-end transition-all cursor-pointer"><span class="w-4 h-4 rounded-full bg-[#fafafa] shadow"></span></button>
+                  </div>
+                </div>
                 <button type="button" onclick="advSaveSingleGateway('nowpayments', this)" class="w-full py-2 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] text-[13px] font-semibold transition disabled:opacity-50">ذخیره NOWPayments</button>
               </div>
             </div>
@@ -2799,35 +2834,35 @@
             <!-- Auto-Verify Sub-tab Container (Rikhtam + Bank SMS) -->
             <div class="space-y-6">
           <!-- Rikhtam Auto Card-to-Card Integration -->
-          <div class="p-6 rounded-2xl glass-card space-y-4 border border-cyan-500/20">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div class="p-5 rounded-xl bg-[#121215] border border-[#27272a] space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#27272a] pb-3">
               <div>
-                <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                  <i class="bi bi-lightning-charge-fill text-cyan-400"></i>
+                <h3 class="text-[15px] font-semibold text-[#fafafa] flex items-center gap-2">
+                  <i class="bi bi-lightning-charge-fill text-[#06b6d4]"></i>
                   <span>تایید خودکار کارت‌به‌کارت (Rikhtam.com)</span>
                 </h3>
-                <p class="text-[11px] text-slate-400 mt-1">ساخت مبلغ یکتا برای هر سفارش و تایید آنی با پیامک واریز بانک بدون نیاز به ارسال فیش</p>
+                <p class="text-[12px] text-[#a1a1aa] mt-1">ساخت مبلغ یکتا برای هر سفارش و تایید آنی با پیامک واریز بانک بدون نیاز به ارسال فیش</p>
               </div>
               <div id="rikhtam-status-badge">
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30"><span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span>خاموش (غیرفعال)</span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#ef4444]/15 text-[#ef4444]"><span class="w-1.5 h-1.5 rounded-full bg-[#ef4444]"></span>خاموش (غیرفعال)</span>
               </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <div class="space-y-1.5">
-                <label class="text-slate-300 font-semibold block">کلید امنیتی درگاه ریختم (Secret Key)</label>
-                <input type="password" id="rikhtam-secret-input" dir="ltr" placeholder="کلید امنیتی دریافتی از پنل rikhtam.com" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-white font-mono text-xs focus:border-cyan-500 focus:outline-none">
+                <label class="text-[#a1a1aa] font-medium block">کلید امنیتی درگاه ریختم (Secret Key)</label>
+                <input type="password" id="rikhtam-secret-input" dir="ltr" placeholder="کلید امنیتی دریافتی از پنل rikhtam.com" class="w-full px-3 py-2.5 rounded-lg bg-[#09090b] border border-[#27272a] text-[#fafafa] font-mono text-[13px] focus:border-[#06b6d4] focus:outline-none">
               </div>
               <div class="space-y-1.5">
-                <label class="text-slate-300 font-semibold block">آدرس Webhook (ثبت خودکار روی ریختم)</label>
-                <input type="text" id="rikhtam-webhook-url" dir="ltr" readonly class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-cyan-300 font-mono text-xs">
+                <label class="text-[#a1a1aa] font-medium block">آدرس Webhook (ثبت خودکار روی ریختم)</label>
+                <input type="text" id="rikhtam-webhook-url" dir="ltr" readonly class="w-full px-3 py-2.5 rounded-lg bg-[#09090b] border border-[#27272a] text-[#06b6d4] font-mono text-[13px]">
               </div>
             </div>
             <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-2">
-              <label class="inline-flex items-center gap-2.5 cursor-pointer select-none text-xs text-slate-200">
-                <input type="checkbox" id="rikhtam-enabled-toggle" class="w-4 h-4 rounded border-slate-600 bg-slate-900 text-cyan-500 focus:ring-cyan-500">
+              <label class="inline-flex items-center gap-2.5 cursor-pointer select-none text-xs text-[#fafafa]">
+                <input type="checkbox" id="rikhtam-enabled-toggle" class="w-4 h-4 rounded border-[#27272a] bg-[#09090b] text-[#06b6d4] focus:ring-[#06b6d4]">
                 <span>فعال‌سازی تایید خودکار کارت‌به‌کارت و مبلغ یکتا</span>
               </label>
-              <button type="button" onclick="saveRikhtamSettings()" id="btn-save-rikhtam" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold text-xs shadow-lg shadow-cyan-600/20 transition flex items-center gap-2">
+              <button type="button" onclick="saveRikhtamSettings()" id="btn-save-rikhtam" class="px-4 py-2 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-semibold text-[13px] transition flex items-center gap-2">
                 <i class="bi bi-plug"></i>
                 <span>ذخیره و اتصال خودکار به ریختم</span>
               </button>
@@ -2835,83 +2870,83 @@
           </div>
 
           <!-- Self-Hosted Bank SMS Auto Card-to-Card Integration -->
-          <div class="p-6 rounded-2xl glass-card space-y-5 border border-emerald-500/25">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div class="p-5 rounded-xl bg-[#121215] border border-[#27272a] space-y-5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#27272a] pb-3">
               <div>
-                <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                  <i class="bi bi-phone-vibrate text-emerald-400"></i>
+                <h3 class="text-[15px] font-semibold text-[#fafafa] flex items-center gap-2">
+                  <i class="bi bi-phone-vibrate text-[#10b981]"></i>
                   <span>تایید خودکار کارت‌به‌کارت اختصاصی (پیامک بانکی گوشی)</span>
                 </h3>
-                <p class="text-[11px] text-slate-400 mt-1">بدون نیاز به سایت واسط — دریافت مستقیم پیامک واریز بانک‌های ایران از گوشی اندروید شما با SMS Forwarder یا MacroDroid</p>
+                <p class="text-[12px] text-[#a1a1aa] mt-1">بدون نیاز به سایت واسط — دریافت مستقیم پیامک واریز بانک‌های ایران از گوشی اندروید شما با SMS Forwarder یا MacroDroid</p>
               </div>
-              <button type="button" id="btn-bank-sms-toggle" onclick="toggleBankSmsEnabled()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-slate-800/90 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-slate-200">
-                <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+              <button type="button" id="btn-bank-sms-toggle" onclick="toggleBankSmsEnabled()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition bg-[#27272a] text-[#a1a1aa] hover:text-[#fafafa]">
+                <span class="w-2 h-2 rounded-full bg-[#a1a1aa]"></span>
                 <span>خاموش (غیرفعال)</span>
               </button>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <div class="space-y-1.5">
-                <label class="text-slate-300 font-semibold block">آدرس Webhook اختصاصی (برای تنظیم در گوشی)</label>
+                <label class="text-[#a1a1aa] font-medium block">آدرس Webhook اختصاصی (برای تنظیم در گوشی)</label>
                 <div class="flex items-center gap-2">
-                  <input type="text" id="bank-sms-webhook-url" dir="ltr" readonly class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-emerald-300 font-mono text-xs">
-                  <button type="button" onclick="copyRawText(document.getElementById('bank-sms-webhook-url')?.value || '', 'آدرس Webhook')" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0" title="کپی آدرس">
+                  <input type="text" id="bank-sms-webhook-url" dir="ltr" readonly class="w-full px-3 py-2.5 rounded-lg bg-[#09090b] border border-[#27272a] text-[#10b981] font-mono text-[13px]">
+                  <button type="button" onclick="copyRawText(document.getElementById('bank-sms-webhook-url')?.value || '', 'آدرس Webhook')" class="px-3 py-2.5 rounded-lg bg-transparent hover:bg-[#27272a]/50 text-[#fafafa] border border-[#27272a] shrink-0" title="کپی آدرس">
                     <i class="bi bi-clipboard"></i>
                   </button>
                 </div>
               </div>
               <div class="space-y-1.5">
-                <label class="text-slate-300 font-semibold block">کلید امنیتی Webhook (Secret Key)</label>
+                <label class="text-[#a1a1aa] font-medium block">کلید امنیتی Webhook (Secret Key)</label>
                 <div class="flex items-center gap-2">
-                  <input type="text" id="bank-sms-secret-input" dir="ltr" placeholder="کلید امنیتی دلخواه یا تولید خودکار" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-white font-mono text-xs focus:border-emerald-500 focus:outline-none">
-                  <button type="button" onclick="saveBankSmsSettings(true)" class="px-3 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-bold shrink-0" title="تولید کلید تصادفی امن">
+                  <input type="text" id="bank-sms-secret-input" dir="ltr" placeholder="کلید امنیتی دلخواه یا تولید خودکار" class="w-full px-3 py-2.5 rounded-lg bg-[#09090b] border border-[#27272a] text-[#fafafa] font-mono text-[13px] focus:border-[#06b6d4] focus:outline-none">
+                  <button type="button" onclick="saveBankSmsSettings(true)" class="px-3 py-2.5 rounded-lg bg-[#10b981]/15 hover:bg-[#10b981]/25 text-[#10b981] border border-[#27272a] font-semibold shrink-0" title="تولید کلید تصادفی امن">
                     <i class="bi bi-key-fill"></i>
                   </button>
-                  <button type="button" onclick="copyRawText(document.getElementById('bank-sms-secret-input')?.value || '', 'کلید امنیتی')" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0" title="کپی کلید">
+                  <button type="button" onclick="copyRawText(document.getElementById('bank-sms-secret-input')?.value || '', 'کلید امنیتی')" class="px-3 py-2.5 rounded-lg bg-transparent hover:bg-[#27272a]/50 text-[#fafafa] border border-[#27272a] shrink-0" title="کپی کلید">
                     <i class="bi bi-clipboard"></i>
                   </button>
                 </div>
               </div>
               <div class="space-y-1.5">
-                <label class="text-slate-300 font-semibold block">شماره‌های مجاز فرستنده (اختیاری، با کاما جدا کنید)</label>
-                <input type="text" id="bank-sms-allowed-senders" dir="ltr" placeholder="مثلاً: BankMellat, +98300017, BluBank (خالی = همه)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-white font-mono text-xs focus:border-emerald-500 focus:outline-none">
+                <label class="text-[#a1a1aa] font-medium block">شماره‌های مجاز فرستنده (اختیاری، با کاما جدا کنید)</label>
+                <input type="text" id="bank-sms-allowed-senders" dir="ltr" placeholder="مثلاً: BankMellat, +98300017, BluBank (خالی = همه)" class="w-full px-3 py-2.5 rounded-lg bg-[#09090b] border border-[#27272a] text-[#fafafa] font-mono text-[13px] focus:border-[#06b6d4] focus:outline-none">
               </div>
               <div class="space-y-1.5">
-                <label class="text-slate-300 font-semibold block">بازه زمانی تطبیق فاکتور (دقیقه)</label>
-                <input type="number" id="bank-sms-match-window" dir="ltr" min="5" max="1440" value="180" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-white font-mono text-xs focus:border-emerald-500 focus:outline-none">
+                <label class="text-[#a1a1aa] font-medium block">بازه زمانی تطبیق فاکتور (دقیقه)</label>
+                <input type="number" id="bank-sms-match-window" dir="ltr" min="5" max="1440" value="180" class="w-full px-3 py-2.5 rounded-lg bg-[#09090b] border border-[#27272a] text-[#fafafa] font-mono text-[13px] focus:border-[#06b6d4] focus:outline-none">
               </div>
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <span class="text-[11px] text-slate-400">هدر احراز هویت: <code class="text-emerald-300 font-mono" dir="ltr">X-Bank-SMS-Secret</code> یا فیلد <code class="text-emerald-300 font-mono" dir="ltr">secret</code> در JSON/Form</span>
-              <button type="button" onclick="saveBankSmsSettings(false)" id="btn-save-bank-sms" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition flex items-center gap-2">
+              <span class="text-[11px] text-[#a1a1aa]">هدر احراز هویت: <code class="text-[#06b6d4] font-mono" dir="ltr">X-Bank-SMS-Secret</code> یا فیلد <code class="text-[#06b6d4] font-mono" dir="ltr">secret</code> در JSON/Form</span>
+              <button type="button" onclick="saveBankSmsSettings(false)" id="btn-save-bank-sms" class="px-4 py-2 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-semibold text-[13px] transition flex items-center gap-2">
                 <i class="bi bi-check2-circle"></i>
                 <span>ذخیره تنظیمات پیامک بانکی</span>
               </button>
             </div>
 
             <!-- Live SMS Parser Tester -->
-            <div class="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3 text-xs">
-              <div class="font-bold text-slate-200 flex items-center gap-2">
-                <i class="bi bi-bug text-sky-400"></i>
+            <div class="p-4 rounded-lg bg-[#09090b] border border-[#27272a] space-y-3 text-xs">
+              <div class="font-semibold text-[#fafafa] flex items-center gap-2">
+                <i class="bi bi-bug text-[#06b6d4]"></i>
                 <span>تست زنده پارسر پیامک بانکی (بدون تغییر در دیتابیس)</span>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <input type="text" id="bank-sms-test-sender" dir="ltr" placeholder="نام/شماره فرستنده (اختیاری)" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-xs">
-                <input type="text" id="bank-sms-test-text" dir="auto" placeholder="متن پیامک واریز بانک را اینجا پیست کنید..." class="md:col-span-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs">
+                <input type="text" id="bank-sms-test-sender" dir="ltr" placeholder="نام/شماره فرستنده (اختیاری)" class="px-3 py-2 rounded-lg bg-[#121215] border border-[#27272a] text-[#fafafa] font-mono text-xs focus:border-[#06b6d4] focus:outline-none">
+                <input type="text" id="bank-sms-test-text" dir="auto" placeholder="متن پیامک واریز بانک را اینجا پیست کنید..." class="md:col-span-2 px-3 py-2 rounded-lg bg-[#121215] border border-[#27272a] text-[#fafafa] text-xs focus:border-[#06b6d4] focus:outline-none">
               </div>
               <div class="flex flex-wrap items-center justify-between gap-3">
-                <div id="bank-sms-test-result" class="text-[11px] text-slate-400">نتیجه پارس اینجا نمایش داده می‌شود.</div>
-                <button type="button" onclick="testBankSmsParser()" class="px-4 py-2 rounded-xl bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 font-bold text-xs flex items-center gap-1.5">
-                  <i class="bi bi-play-fill"></i>
+                <div id="bank-sms-test-result" class="text-[11px] text-[#a1a1aa]">نتیجه پارس اینجا نمایش داده می‌شود.</div>
+                <button type="button" onclick="testBankSmsParser()" class="px-3.5 py-2 rounded-lg bg-transparent hover:bg-[#27272a]/50 text-[#fafafa] border border-[#27272a] font-medium text-xs flex items-center gap-1.5">
+                  <i class="bi bi-play-fill text-[#06b6d4]"></i>
                   <span>تست پارس پیامک</span>
                 </button>
               </div>
             </div>
 
             <!-- Mobile App Setup Guide -->
-            <details class="p-4 rounded-xl bg-slate-950/50 border border-slate-800/80 text-xs text-slate-300">
-              <summary class="cursor-pointer font-bold text-emerald-300 select-none">📱 راهنمای اتصال سریع گوشی اندروید (SMS Forwarder / MacroDroid)</summary>
+            <details class="p-4 rounded-lg bg-[#09090b] border border-[#27272a] text-xs text-[#fafafa]">
+              <summary class="cursor-pointer font-semibold text-[#06b6d4] select-none">📱 راهنمای اتصال سریع گوشی اندروید (SMS Forwarder / MacroDroid)</summary>
               <div class="mt-3 space-y-2 text-[11px] leading-relaxed text-slate-400">
                 <p>۱. برنامه رایگان <b>SMS Forwarder</b> یا <b>MacroDroid</b> را روی گوشی اندرویدی که سیم‌کارت بانک رویش هست نصب کنید.</p>
                 <p>۲. یک قانون (Rule) بسازید که پیامک‌های ورودی بانک را با متد <code class="text-white font-mono" dir="ltr">POST</code> به آدرس Webhook بالا بفرستد.</p>
@@ -14214,6 +14249,23 @@ ${filename}
       box.appendChild(el);
       setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 4000);
     }
+    function advToggleGatewaySwitch(provider) {
+      const chk = document.getElementById(`gw-${provider}-enabled`);
+      const sw = document.getElementById(`gw-${provider}-switch`);
+      const badge = document.getElementById(`gw-${provider}-badge`);
+      if (!chk || !sw || !badge) return;
+      chk.checked = !chk.checked;
+      const on = chk.checked;
+      sw.className = on
+        ? 'w-10 h-5 rounded-full bg-[#06b6d4] p-0.5 flex items-center justify-end transition-all cursor-pointer'
+        : 'w-10 h-5 rounded-full bg-[#27272a] p-0.5 flex items-center justify-start transition-all cursor-pointer';
+      badge.className = on
+        ? 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]'
+        : 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#27272a] text-[#a1a1aa]';
+      badge.innerHTML = on
+        ? '<span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span><span>روشن (فعال)</span>'
+        : '<span class="w-1.5 h-1.5 rounded-full bg-[#a1a1aa]"></span><span>خاموش (غیرفعال)</span>';
+    }
     async function advSaveSingleGateway(provider, btn) {
       if (btn) btn.disabled = true;
       try {
@@ -14221,10 +14273,11 @@ ${filename}
         const token = (document.getElementById(`gw-${provider}-token`)?.value || '').trim();
         const min_amount_toman = Number(document.getElementById(`gw-${provider}-min`)?.value || 0);
         const max_amount_toman = Number(document.getElementById(`gw-${provider}-max`)?.value || 0);
+        const is_active = document.getElementById(`gw-${provider}-enabled`) ? document.getElementById(`gw-${provider}-enabled`).checked : true;
         const res = await fetch('/api/v1/admin/payment-gateways', {
           method: 'POST', credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider, title, is_active: true, config: { token, merchant: token, api_key: token, pin: token, min_amount_toman, max_amount_toman } })
+          body: JSON.stringify({ provider, title, is_active, config: { token, merchant: token, api_key: token, pin: token, min_amount_toman, max_amount_toman } })
         });
         const d = await res.json();
         showAdvToast(res.ok ? `✅ درگاه ${title} با موفقیت ثبت شد` : `❌ ${d.detail || 'خطا در ثبت درگاه'}`, res.ok ? 'success' : 'error');
