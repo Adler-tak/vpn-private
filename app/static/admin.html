@@ -5288,6 +5288,10 @@
           <label class="block text-slate-300 font-semibold mb-1">شماره شبا (اختیاری):</label>
           <input type="text" id="new-card-iban" maxlength="26" placeholder="IR000000000000000000000000" dir="ltr" class="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono text-xs">
         </div>
+        <div>
+          <label class="block text-slate-300 font-semibold mb-1">سقف واریز روزانه (تومان — ۰ یعنی نامحدود):</label>
+          <input type="number" id="new-card-daily-limit" min="0" step="100000" value="0" dir="ltr" class="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono text-xs">
+        </div>
 
         <div class="pt-3 border-t border-slate-800 flex justify-end gap-2">
           <button type="button" onclick="closeAddCardModal()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">انصراف</button>
@@ -11292,7 +11296,7 @@ ${filename}
               <td class="p-2.5 font-mono text-white font-bold" dir="ltr">${escapeHtml(c.card_number)}</td>
               <td class="p-2.5 text-slate-200">${escapeHtml(c.card_holder)}</td>
               <td class="p-2.5 text-slate-300">${escapeHtml(c.bank_name)}</td>
-              <td class="p-2.5 font-mono text-slate-400 text-[11px]" dir="ltr">${escapeHtml(c.iban || '-')}</td>
+              <td class="p-2.5 font-mono text-slate-400 text-[11px]" dir="ltr">${escapeHtml(c.iban || '-')}${c.daily_limit_toman > 0 ? `<div class="text-[10px] text-amber-300 mt-0.5">سقف روزانه: ${formatNumber(c.daily_used_toman || 0)} / ${formatNumber(c.daily_limit_toman)}</div>` : ''}</td>
               <td class="p-2.5 text-center">${statusBadge}</td>
               <td class="p-2.5 text-center flex items-center justify-center gap-1.5">
                 <button type="button" data-id="${escapeHtml(c.id)}" onclick="toggleBankCard(this.dataset.id)" class="px-2 py-1 rounded-lg ${toggleColor} text-[11px] font-semibold transition">
@@ -11325,6 +11329,7 @@ ${filename}
       const holder = document.getElementById('new-card-holder').value.trim();
       const bank = document.getElementById('new-card-bank').value.trim();
       const iban = document.getElementById('new-card-iban').value.trim();
+      const dailyLimit = parseInt(document.getElementById('new-card-daily-limit')?.value || '0', 10) || 0;
       const btn = document.getElementById('btn-submit-add-card');
 
       try {
@@ -11332,7 +11337,7 @@ ${filename}
         btn.innerText = 'در حال ثبت...';
         await apiFetch('/payments/bank-cards', {
           method: 'POST',
-          body: JSON.stringify({ card_number: num, card_holder: holder, bank_name: bank, iban: iban || null })
+          body: JSON.stringify({ card_number: num, card_holder: holder, bank_name: bank, iban: iban || null, daily_limit_toman: dailyLimit })
         });
         showToast('کارت بانکی جدید با موفقیت اضافه شد.', 'success');
         closeAddCardModal();

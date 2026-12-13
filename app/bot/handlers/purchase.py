@@ -657,6 +657,32 @@ async def handle_payment_selection(
         )
         await state.clear()
 
+    elif method in (
+        PaymentMethod.ZIBAL,
+        PaymentMethod.AQAYEPARDAKHT,
+        PaymentMethod.VANDAR,
+        PaymentMethod.PAYPING,
+        PaymentMethod.NOWPAYMENTS,
+    ):
+        if init_res.status == "FAILED" or not init_res.redirect_url:
+            await callback.message.answer(
+                f"⚠️ {init_res.instructions or 'خطا در اتصال به درگاه پرداخت.'}",
+                parse_mode="HTML",
+            )
+            await callback.answer()
+            return
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔗 ورود به صفحه پرداخت آنلاین", url=init_res.redirect_url)],
+            [InlineKeyboardButton(text="❌ انصراف", callback_data="cancel_action")],
+        ])
+        await callback.message.edit_text(
+            f"💳 <b>شناسه پرداخت شما:</b> <code>{payment.tracking_code}</code>\n\n"
+            f"جهت پرداخت مبلغ <b>{payment.amount_toman:,} تومان</b> روی دکمه زیر کلیک کنید. پس از پرداخت، سرویس بلافاصله فعال می‌شود.",
+            reply_markup=kb,
+            parse_mode="HTML",
+        )
+        await state.clear()
+
     elif method == PaymentMethod.PERFECT_MONEY:
         if init_res.status == "FAILED" or not init_res.redirect_url:
             await callback.message.answer(

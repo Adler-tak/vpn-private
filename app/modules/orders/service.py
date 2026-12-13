@@ -388,6 +388,55 @@ class OrderService:
                 ),
             )
 
+        elif method in (
+            PaymentMethod.ZIBAL,
+            PaymentMethod.AQAYEPARDAKHT,
+            PaymentMethod.VANDAR,
+            PaymentMethod.PAYPING,
+            PaymentMethod.NOWPAYMENTS,
+        ):
+            from app.integrations.payments.iran_gateways import (
+                ZibalGateway,
+                AqayePardakhtGateway,
+                VandarGateway,
+                PayPingGateway,
+                NOWPaymentsGateway,
+                is_amount_within_limits,
+            )
+            prov_key = method.lower()
+            gw = await get_active_gateway_for_provider(self.session, prov_key)
+            if not gw:
+                raise VPNPrivateError(f"درگاه {prov_key} در حال حاضر فعال نیست.")
+            cfg = gw.config_dict
+            if not is_amount_within_limits(
+                payment.amount_irr // 10,
+                int(cfg.get("min_amount_toman") or 0),
+                int(cfg.get("max_amount_toman") or 0),
+            ):
+                raise VPNPrivateError("مبلغ سفارش خارج از حداقل/حداکثر مجاز این درگاه است.")
+            payment.gateway_id = gw.id
+            if method == PaymentMethod.ZIBAL:
+                gw_client = ZibalGateway(merchant=cfg.get("merchant"))
+            elif method == PaymentMethod.AQAYEPARDAKHT:
+                gw_client = AqayePardakhtGateway(pin=cfg.get("pin"))
+            elif method == PaymentMethod.VANDAR:
+                gw_client = VandarGateway(api_key=cfg.get("api_key"))
+            elif method == PaymentMethod.PAYPING:
+                gw_client = PayPingGateway(token=cfg.get("token"))
+            else:
+                gw_client = NOWPaymentsGateway(
+                    api_key=cfg.get("api_key"),
+                    ipn_secret=cfg.get("ipn_secret"),
+                    usd_rate_toman=int(cfg.get("usd_rate") or getattr(settings, "USDT_TOMAN_RATE", 70000)),
+                )
+            init_res = await gw_client.request_payment(
+                payment_id=str(payment.id),
+                amount_irr=payment.amount_irr,
+                callback_url=callback_url or "",
+                description=f"خرید اشتراک - سفارش {order.id}",
+            )
+            payment.tracking_code = init_res.tracking_code or f"{prov_key.upper()}-{secrets.token_hex(4).upper()}"
+
         elif method == PaymentMethod.PERFECT_MONEY:
             from app.integrations.payments.perfect_money import PerfectMoneyGateway
             pm_gw = await get_active_gateway_for_provider(self.session, "perfect_money")
@@ -609,6 +658,10 @@ class OrderService:
             raise VPNPrivateError("این پرداخت قبلاً پردازش شده یا دیگر در وضعیت انتظار نیست.")
         await self.session.flush()
         await self.session.refresh(payment)
+
+        if payment.provider == PaymentMethod.CARD_TO_CARD:
+            from app.database.models.payment import record_bank_card_usage
+            await record_bank_card_usage(self.session, None, payment.amount_irr // 10)
 
         # Case 0: Subscription Renewal (e.g. Card-to-Card renewal with admin_notes="RENEWAL:<sub_id>:<product_id>")
         notes = existing_notes or (admin_notes or "").strip()

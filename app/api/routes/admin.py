@@ -429,6 +429,7 @@ class BankCardCreateRequest(BaseModel):
     card_holder: str
     bank_name: str
     iban: Optional[str] = None
+    daily_limit_toman: int = 0
 
 
 class PaymentGatewayCreateRequest(BaseModel):
@@ -2361,6 +2362,9 @@ async def list_bank_cards(
             "card_holder": c.card_holder,
             "bank_name": c.bank_name,
             "iban": c.iban,
+            "daily_limit_toman": int(getattr(c, "daily_limit_toman", 0) or 0),
+            "daily_used_toman": int(getattr(c, "daily_used_toman", 0) or 0),
+            "daily_reset_date": getattr(c, "daily_reset_date", None),
             "is_active": c.is_active,
             "created_at": c.created_at.isoformat() if c.created_at else None,
         }
@@ -2393,6 +2397,7 @@ async def create_bank_card(
         card_holder=card_holder,
         bank_name=bank_name,
         iban=iban,
+        daily_limit_toman=max(0, int(req.daily_limit_toman or 0)),
         is_active=True,
         created_at=datetime.now(timezone.utc),
     )

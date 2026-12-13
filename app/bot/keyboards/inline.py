@@ -98,6 +98,21 @@ def get_payment_methods_keyboard(
             )
         ])
 
+    for prov_key, label, method_enum in (
+        ("zibal", "🌐 درگاه پرداخت زیبال (Zibal)", PaymentMethod.ZIBAL),
+        ("aqayepardakht", "🌐 درگاه آقای پرداخت", PaymentMethod.AQAYEPARDAKHT),
+        ("vandar", "🌐 درگاه پرداخت وندار (Vandar)", PaymentMethod.VANDAR),
+        ("payping", "🌐 درگاه پرداخت پی‌پینگ (PayPing)", PaymentMethod.PAYPING),
+        ("nowpayments", "🪙 درگاه رمزارز NOWPayments", PaymentMethod.NOWPAYMENTS),
+    ):
+        if provs.get(prov_key):
+            buttons.append([
+                InlineKeyboardButton(
+                    text=label,
+                    callback_data=_trim_callback_data("pay_method:", f"{order_id}:{method_enum}"),
+                )
+            ])
+
     # 3. IDPay
     idpay_active = provs.get("idpay", getattr(settings, "IDPAY_ENABLED", False))
     if idpay_active:

@@ -44,6 +44,10 @@ class PaymentStatus(StrEnum):
 class PaymentMethod(StrEnum):
     CARD_TO_CARD = "CARD_TO_CARD"
     ZARINPAL = "ZARINPAL"
+    ZIBAL = "ZIBAL"
+    AQAYEPARDAKHT = "AQAYEPARDAKHT"
+    VANDAR = "VANDAR"
+    PAYPING = "PAYPING"
     SEP = "SEP"
     IDPAY = "IDPAY"
     WALLET = "WALLET"

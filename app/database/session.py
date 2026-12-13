@@ -100,6 +100,17 @@ def get_sync_session():
                     _sync_engine = create_engine(sync_url, pool_pre_ping=True)
                 try:
                     Base.metadata.create_all(bind=_sync_engine)
+                    from sqlalchemy import text
+                    with _sync_engine.begin() as conn:
+                        for ddl in (
+                            "ALTER TABLE bank_cards ADD COLUMN daily_limit_toman BIGINT NOT NULL DEFAULT 0",
+                            "ALTER TABLE bank_cards ADD COLUMN daily_used_toman BIGINT NOT NULL DEFAULT 0",
+                            "ALTER TABLE bank_cards ADD COLUMN daily_reset_date VARCHAR(16)",
+                        ):
+                            try:
+                                conn.execute(text(ddl))
+                            except Exception:
+                                pass
                 except Exception:
                     pass
                 _SyncSessionLocal = sessionmaker(bind=_sync_engine, expire_on_commit=False)

@@ -1,5 +1,6 @@
 """Payment and Receipt models."""
 from datetime import datetime, timezone
+from typing import Optional
 import uuid
 from sqlalchemy import (
     BigInteger,
@@ -86,6 +87,9 @@ class BankCard(Base):
     card_holder = Column(String(128), nullable=False)
     bank_name = Column(String(64), nullable=False)
     iban = Column(String(64), nullable=True)
+    daily_limit_toman = Column(BigInteger, default=0, nullable=False)
+    daily_used_toman = Column(BigInteger, default=0, nullable=False)
+    daily_reset_date = Column(String(16), nullable=True)
     is_active = Column(Boolean, default=False, nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -141,26 +145,37 @@ async def get_active_gateway_for_provider(db, provider: str):
     return None
 
 
-async def get_active_bank_card_or_fallback(db) -> dict:
-    """Fetch active BankCard from database; if none found, fallback to settings.CARD_NUMBER."""
+async def get_active_bank_card_or_fallback(db, amount_toman: int = 0) -> dict:
+    """Fetch active BankCard from database respecting daily limits; rotate by lowest daily usage."""
     from app.core.config import settings
-    import random
     from sqlalchemy import select
 
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if db is not None:
         try:
             cards_res = await db.execute(select(BankCard).where(BankCard.is_active == True))
-            active_cards = cards_res.scalars().all()
+            active_cards = list(cards_res.scalars().all())
             if active_cards:
-                chosen = random.choice(active_cards)
-                return {
-                    "id": chosen.id,
-                    "card_number": chosen.card_number,
-                    "card_holder": chosen.card_holder,
-                    "bank_name": chosen.bank_name,
-                    "iban": chosen.iban,
-                    "is_active": chosen.is_active,
-                }
+                eligible = []
+                for c in active_cards:
+                    eff_used = int(c.daily_used_toman or 0) if c.daily_reset_date == today_str else 0
+                    limit = int(c.daily_limit_toman or 0)
+                    if limit > 0 and eff_used + max(0, int(amount_toman or 0)) > limit:
+                        continue
+                    eligible.append((eff_used, c))
+                if eligible:
+                    eligible.sort(key=lambda x: x[0])
+                    chosen = eligible[0][1]
+                    return {
+                        "id": chosen.id,
+                        "card_number": chosen.card_number,
+                        "card_holder": chosen.card_holder,
+                        "bank_name": chosen.bank_name,
+                        "iban": chosen.iban,
+                        "daily_limit_toman": int(chosen.daily_limit_toman or 0),
+                        "daily_used_toman": int(chosen.daily_used_toman or 0) if chosen.daily_reset_date == today_str else 0,
+                        "is_active": chosen.is_active,
+                    }
         except Exception:
             pass
 
@@ -170,6 +185,30 @@ async def get_active_bank_card_or_fallback(db) -> dict:
         "card_holder": settings.CARD_HOLDER,
         "bank_name": settings.CARD_BANK_NAME,
         "iban": getattr(settings, "CARD_IBAN", ""),
+        "daily_limit_toman": 0,
+        "daily_used_toman": 0,
         "is_active": True,
     }
+
+
+async def record_bank_card_usage(db, card_number: Optional[str], amount_toman: int) -> None:
+    """Increment daily_used_toman for the matching active BankCard (resetting on UTC date rollover)."""
+    from sqlalchemy import select
+    if db is None or not amount_toman or amount_toman <= 0:
+        return
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        clean_num = (card_number or "").replace("-", "").replace(" ", "").strip()
+        cards_res = await db.execute(select(BankCard).where(BankCard.is_active == True))
+        for c in cards_res.scalars().all():
+            c_clean = (c.card_number or "").replace("-", "").replace(" ", "").strip()
+            if not clean_num or c_clean == clean_num:
+                if c.daily_reset_date != today_str:
+                    c.daily_used_toman = int(amount_toman)
+                    c.daily_reset_date = today_str
+                else:
+                    c.daily_used_toman = int(c.daily_used_toman or 0) + int(amount_toman)
+                break
+    except Exception:
+        pass
 

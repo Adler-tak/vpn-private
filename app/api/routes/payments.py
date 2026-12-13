@@ -1399,3 +1399,197 @@ async def bank_sms_webhook(
     )
 
 
+# =========================================================================
+# 7. ZIBAL, AQAYEPARDAKHT, VANDAR, PAYPING & NOWPAYMENTS ROUTES
+# =========================================================================
+def _html_msg(title: str, color: str = "red", body: str = "") -> HTMLResponse:
+    return HTMLResponse(
+        f"<html><body style='text-align:center;font-family:tahoma;direction:rtl;margin-top:50px;'>"
+        f"<h2 style='color:{color};'>{title}</h2>{body}"
+        f"<p><a href='{_esc(_get_bot_return_link())}'>بازگشت به ربات تلگرام</a></p>"
+        f"</body></html>"
+    )
+
+
+async def _finalize_verified_gateway_payment(
+    db: AsyncSession,
+    payment: Payment,
+    ref_id: str,
+    provider_label: str,
+    admin_note: str,
+):
+    order_service = OrderService(db)
+    subscription = await order_service.approve_and_provision_order(
+        payment_id=payment.id,
+        reference_id=ref_id,
+        final_reference_id=ref_id,
+        admin_notes=admin_note,
+        gateway_verified=True,
+    )
+    await db.commit()
+    if not getattr(subscription, "_already_approved", False) and not getattr(payment, "_already_approved", False):
+        await _handle_payment_success_notification(db, payment, subscription, ref_id, provider_label)
+    return subscription
+
+
+@router.api_route("/zibal/callback", methods=["GET", "POST"], response_class=HTMLResponse)
+async def zibal_callback(request: Request, db: AsyncSession = Depends(get_db)):
+    from app.integrations.payments.iran_gateways import ZibalGateway
+    params = dict(request.query_params)
+    track_id = str(params.get("trackId") or "").strip()
+    success_flag = str(params.get("success") or "").strip()
+    if not track_id:
+        return _html_msg("خطا: شناسه تراکنش زیبال یافت نشد.")
+    payment = (await db.execute(select(Payment).where(Payment.tracking_code == track_id))).scalars().first()
+    if not payment:
+        return _html_msg("خطا: پرداخت یافت نشد.")
+    if payment.status == PaymentStatus.PAID:
+        return _html_msg("این پرداخت قبلاً تایید و سرویس فعال شده است.", "green")
+    if success_flag != "1":
+        return _html_msg("پرداخت در درگاه زیبال لغو شد یا ناموفق بود.")
+    gw = await db.get(PaymentGateway, payment.gateway_id) if payment.gateway_id else None
+    merchant = gw.config_dict.get("merchant") if gw else ""
+    vres = await ZibalGateway(merchant=merchant).verify_payment(track_id, payment.amount_irr)
+    if not vres.success:
+        payment.status = PaymentStatus.REJECTED
+        await db.commit()
+        return _html_msg(f"تایید زیبال ناموفق بود: {_esc(vres.error_message)}")
+    ref_id = vres.reference_id or track_id
+    if await _is_reference_used(db, ref_id, payment.id):
+        return _html_msg("خطا: شماره پیگیری تکراری است.")
+    await _finalize_verified_gateway_payment(db, payment, ref_id, "زیبال (Zibal)", "Zibal Online Verification")
+    return _html_msg("✅ پرداخت با موفقیت تایید و سرویس شما فعال گردید!", "green", f"<p>شماره پیگیری: <b>{_esc(ref_id)}</b></p>")
+
+
+@router.api_route("/aqayepardakht/callback", methods=["GET", "POST"], response_class=HTMLResponse)
+async def aqayepardakht_callback(request: Request, db: AsyncSession = Depends(get_db)):
+    from app.integrations.payments.iran_gateways import AqayePardakhtGateway
+    params = dict(await request.form()) if request.method == "POST" else dict(request.query_params)
+    transid = str(params.get("transid") or "").strip()
+    status_flag = str(params.get("status") or "").strip()
+    if not transid:
+        return _html_msg("خطا: شناسه تراکنش آقای پرداخت یافت نشد.")
+    payment = (await db.execute(select(Payment).where(Payment.tracking_code == transid))).scalars().first()
+    if not payment:
+        return _html_msg("خطا: پرداخت یافت نشد.")
+    if payment.status == PaymentStatus.PAID:
+        return _html_msg("این پرداخت قبلاً تایید و سرویس فعال شده است.", "green")
+    if status_flag != "1":
+        return _html_msg("پرداخت در درگاه آقای پرداخت لغو شد یا ناموفق بود.")
+    gw = await db.get(PaymentGateway, payment.gateway_id) if payment.gateway_id else None
+    pin = gw.config_dict.get("pin") if gw else ""
+    vres = await AqayePardakhtGateway(pin=pin).verify_payment(transid, payment.amount_irr)
+    if not vres.success:
+        payment.status = PaymentStatus.REJECTED
+        await db.commit()
+        return _html_msg(f"تایید آقای پرداخت ناموفق بود: {_esc(vres.error_message)}")
+    ref_id = vres.reference_id or transid
+    if await _is_reference_used(db, ref_id, payment.id):
+        return _html_msg("خطا: شماره پیگیری تکراری است.")
+    await _finalize_verified_gateway_payment(db, payment, ref_id, "آقای پرداخت", "AqayePardakht Online Verification")
+    return _html_msg("✅ پرداخت با موفقیت تایید و سرویس شما فعال گردید!", "green", f"<p>شماره پیگیری: <b>{_esc(ref_id)}</b></p>")
+
+
+@router.api_route("/vandar/callback", methods=["GET", "POST"], response_class=HTMLResponse)
+async def vandar_callback(request: Request, db: AsyncSession = Depends(get_db)):
+    from app.integrations.payments.iran_gateways import VandarGateway
+    params = dict(request.query_params)
+    token = str(params.get("token") or "").strip()
+    p_status = str(params.get("payment_status") or "").upper()
+    if not token:
+        return _html_msg("خطا: توکن تراکنش وندار یافت نشد.")
+    payment = (await db.execute(select(Payment).where(Payment.tracking_code == token))).scalars().first()
+    if not payment:
+        return _html_msg("خطا: پرداخت یافت نشد.")
+    if payment.status == PaymentStatus.PAID:
+        return _html_msg("این پرداخت قبلاً تایید و سرویس فعال شده است.", "green")
+    if p_status != "OK":
+        return _html_msg("پرداخت در درگاه وندار لغو شد یا ناموفق بود.")
+    gw = await db.get(PaymentGateway, payment.gateway_id) if payment.gateway_id else None
+    api_key = gw.config_dict.get("api_key") if gw else ""
+    vres = await VandarGateway(api_key=api_key).verify_payment(token, payment.amount_irr)
+    if not vres.success:
+        payment.status = PaymentStatus.REJECTED
+        await db.commit()
+        return _html_msg(f"تایید وندار ناموفق بود: {_esc(vres.error_message)}")
+    ref_id = vres.reference_id or token
+    if await _is_reference_used(db, ref_id, payment.id):
+        return _html_msg("خطا: شماره پیگیری تکراری است.")
+    await _finalize_verified_gateway_payment(db, payment, ref_id, "وندار (Vandar)", "Vandar Online Verification")
+    return _html_msg("✅ پرداخت با موفقیت تایید و سرویس شما فعال گردید!", "green", f"<p>شماره پیگیری: <b>{_esc(ref_id)}</b></p>")
+
+
+@router.api_route("/payping/callback", methods=["GET", "POST"], response_class=HTMLResponse)
+async def payping_callback(request: Request, db: AsyncSession = Depends(get_db)):
+    from app.integrations.payments.iran_gateways import PayPingGateway
+    params = dict(await request.form()) if request.method == "POST" else dict(request.query_params)
+    code = str(params.get("code") or "").strip()
+    refid = str(params.get("refid") or params.get("refId") or "").strip()
+    if not refid:
+        return _html_msg("پرداخت در پی‌پینگ لغو شد یا ناموفق بود.")
+    clauses = [Payment.tracking_code == code] if code else []
+    if params.get("clientrefid"):
+        try:
+            clauses.append(Payment.id == uuid.UUID(str(params.get("clientrefid"))))
+        except ValueError:
+            pass
+    if not clauses:
+        return _html_msg("خطا: شناسه پرداخت پی‌پینگ یافت نشد.")
+    payment = (await db.execute(select(Payment).where(or_(*clauses)))).scalars().first()
+    if not payment:
+        return _html_msg("خطا: پرداخت یافت نشد.")
+    if payment.status == PaymentStatus.PAID:
+        return _html_msg("این پرداخت قبلاً تایید و سرویس فعال شده است.", "green")
+    gw = await db.get(PaymentGateway, payment.gateway_id) if payment.gateway_id else None
+    token = gw.config_dict.get("token") if gw else ""
+    vres = await PayPingGateway(token=token).verify_payment(refid, payment.amount_irr)
+    if not vres.success:
+        payment.status = PaymentStatus.REJECTED
+        await db.commit()
+        return _html_msg(f"تایید پی‌پینگ ناموفق بود: {_esc(vres.error_message)}")
+    if await _is_reference_used(db, refid, payment.id):
+        return _html_msg("خطا: شماره پیگیری تکراری است.")
+    await _finalize_verified_gateway_payment(db, payment, refid, "پی‌پینگ (PayPing)", "PayPing Online Verification")
+    return _html_msg("✅ پرداخت با موفقیت تایید و سرویس شما فعال گردید!", "green", f"<p>شماره پیگیری: <b>{_esc(refid)}</b></p>")
+
+
+@router.post("/nowpayments/ipn")
+async def nowpayments_ipn(request: Request, db: AsyncSession = Depends(get_db)):
+    from app.integrations.payments.iran_gateways import NOWPaymentsGateway
+    sig = (request.headers.get("x-nowpayments-sig") or "").strip()
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "invalid_json"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "invalid_payload"}, status_code=400)
+
+    order_id = str(payload.get("order_id") or "").strip()
+    payment = None
+    if order_id:
+        try:
+            payment = await db.get(Payment, uuid.UUID(order_id))
+        except ValueError:
+            payment = None
+    if not payment:
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+
+    gw = await db.get(PaymentGateway, payment.gateway_id) if payment.gateway_id else None
+    ipn_secret = (gw.config_dict.get("ipn_secret") if gw else "") or ""
+    if not ipn_secret or not NOWPaymentsGateway.verify_ipn_signature(payload, sig, ipn_secret):
+        return JSONResponse({"ok": False, "error": "bad_sig"}, status_code=403)
+
+    if payment.status == PaymentStatus.PAID:
+        return {"ok": True, "duplicate": True}
+
+    if str(payload.get("payment_status") or "").lower() not in ("finished", "confirmed"):
+        return {"ok": True, "ignored": True, "status": payload.get("payment_status")}
+
+    ref_id = f"NOWPAY:{payload.get('payment_id') or order_id}"
+    if await _is_reference_used(db, ref_id, payment.id):
+        return {"ok": True, "duplicate": True}
+
+    await _finalize_verified_gateway_payment(db, payment, ref_id, "NOWPayments", "NOWPayments IPN Verification")
+    return {"ok": True, "invoice": str(payment.id)}
+
+
