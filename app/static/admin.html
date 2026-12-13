@@ -13910,7 +13910,10 @@ ${filename}
       <div id="ctrlk-results" class="max-h-72 overflow-y-auto divide-y divide-slate-800/60 p-2"></div>
       <div class="flex items-center justify-between border-t border-slate-800 px-4 py-2 text-xs text-slate-400">
         <span>کلید میانبر: <kbd class="rounded bg-slate-800 px-1.5 py-0.5 font-mono" dir="ltr">Ctrl+K</kbd></span>
-        <button type="button" onclick="triggerManualBackupNow()" class="rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 px-3 py-1 text-emerald-300 font-bold transition">💾 بکاپ آنی دیتابیس</button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="openAdvancedToolsModal()" class="rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 px-3 py-1 text-indigo-300 font-bold transition">⚡ ابزارهای پیشرفته</button>
+          <button type="button" onclick="triggerManualBackupNow()" class="rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 px-3 py-1 text-emerald-300 font-bold transition">💾 بکاپ آنی دیتابیس</button>
+        </div>
       </div>
     </div>
   </div>
@@ -13975,6 +13978,166 @@ ${filename}
         }
       };
     })();
+  </script>
+  <!-- Floating Quick Tools Button -->
+  <button type="button" onclick="openAdvancedToolsModal()" class="fixed bottom-5 left-5 z-40 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 text-xs font-bold shadow-xl shadow-indigo-600/30 border border-indigo-400/30 transition flex items-center gap-2">
+    <span>⚡</span><span>ابزارهای پیشرفته</span>
+  </button>
+
+  <!-- Phase 1-4 Advanced Tools Modal -->
+  <div id="adv-tools-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4" dir="rtl">
+    <div class="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/60 bg-slate-900/95 shadow-2xl p-5 space-y-5">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-base font-bold text-white">⚡ ابزارهای پیشرفته (فاز ۱ تا ۴)</h3>
+        <button type="button" onclick="closeAdvancedToolsModal()" class="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1 text-xs text-slate-300">بستن ✕</button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <!-- 1. 5 New Payment Gateways -->
+        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+          <h4 class="text-sm font-bold text-amber-300">💳 افزودن درگاه پرداخت جدید</h4>
+          <select id="adv-gw-provider" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+            <option value="zibal">Zibal (زیبال)</option>
+            <option value="aqayepardakht">AqayePardakht (آقای پرداخت)</option>
+            <option value="vandar">Vandar (وندار)</option>
+            <option value="payping">PayPing (پی‌پینگ)</option>
+            <option value="nowpayments">NOWPayments (کریپتو)</option>
+          </select>
+          <input id="adv-gw-title" type="text" placeholder="عنوان نمایشی درگاه" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+          <input id="adv-gw-token" type="text" placeholder="Merchant / API Key / PIN" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="adv-gw-min" type="number" placeholder="حداقل (تومان)" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+            <input id="adv-gw-max" type="number" placeholder="حداکثر (تومان)" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+          </div>
+          <button type="button" onclick="advAddGateway()" class="w-full rounded-lg bg-amber-600 hover:bg-amber-500 py-2 text-xs font-bold text-white transition">ثبت درگاه جدید</button>
+        </div>
+
+        <!-- 2. Bulk Payment Review -->
+        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+          <h4 class="text-sm font-bold text-emerald-300">✅ تایید / رد گروهی فیش‌ها</h4>
+          <textarea id="adv-bulk-ids" rows="3" placeholder="UUID فیش‌ها را با کاما یا خط جدید جدا کنید..." dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono"></textarea>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="advBulkReview('approve')" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 py-2 text-xs font-bold text-white transition">✅ تایید گروهی</button>
+            <button type="button" onclick="advBulkReview('reject')" class="rounded-lg bg-rose-600 hover:bg-rose-500 py-2 text-xs font-bold text-white transition">❌ رد گروهی</button>
+          </div>
+        </div>
+
+        <!-- 3. Server Ping, Bulk Migrate & Location Traffic Stats -->
+        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+          <h4 class="text-sm font-bold text-cyan-300">🌐 ابزار سرور و انتقال گروهی</h4>
+          <div class="flex gap-2">
+            <input id="adv-srv-src" type="text" placeholder="Server ID مبدا" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+            <button type="button" onclick="advPingServer()" class="rounded-lg bg-cyan-600 hover:bg-cyan-500 px-3 py-2 text-xs font-bold text-white whitespace-nowrap">📡 پینگ</button>
+          </div>
+          <div class="flex gap-2">
+            <input id="adv-srv-dst" type="text" placeholder="Server ID مقصد" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+            <button type="button" onclick="advMigrateServer()" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-xs font-bold text-white whitespace-nowrap">🔀 انتقال</button>
+          </div>
+          <button type="button" onclick="advLoadLocationStats()" class="w-full rounded-lg bg-slate-800 hover:bg-slate-700 py-2 text-xs font-bold text-slate-200 transition">📊 دریافت آمار ترافیک لوکیشن‌ها</button>
+          <div id="adv-loc-stats" class="text-[11px] text-slate-300 font-mono max-h-28 overflow-y-auto" dir="ltr"></div>
+        </div>
+
+        <!-- 4. Reseller Multi-Tenant Config -->
+        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+          <h4 class="text-sm font-bold text-purple-300">🏢 تنظیمات نمایندگی (Multi-Tenant)</h4>
+          <div class="flex gap-2">
+            <input id="adv-res-uid" type="text" placeholder="User ID نماینده" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+            <button type="button" onclick="advLoadReseller()" class="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-bold text-slate-200">بارگذاری</button>
+          </div>
+          <input id="adv-res-brand" type="text" placeholder="نام برند اختصاصی" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="adv-res-disc" type="number" placeholder="تخفیف (%)" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+            <input id="adv-res-quota" type="number" placeholder="سهمیه ماهانه" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+          </div>
+          <input id="adv-res-bot" type="text" placeholder="@BotUsername" dir="ltr" class="w-full p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono" />
+          <button type="button" onclick="advSaveReseller()" class="w-full rounded-lg bg-purple-600 hover:bg-purple-500 py-2 text-xs font-bold text-white transition">ذخیره تنظیمات نماینده</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function openAdvancedToolsModal() {
+      const m = document.getElementById('adv-tools-modal');
+      if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
+    }
+    function closeAdvancedToolsModal() {
+      const m = document.getElementById('adv-tools-modal');
+      if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+    }
+    async function advAddGateway() {
+      const provider = document.getElementById('adv-gw-provider').value;
+      const title = document.getElementById('adv-gw-title').value.trim() || provider.toUpperCase();
+      const token = document.getElementById('adv-gw-token').value.trim();
+      const min_amount_toman = Number(document.getElementById('adv-gw-min').value || 0);
+      const max_amount_toman = Number(document.getElementById('adv-gw-max').value || 0);
+      const res = await fetch('/api/v1/admin/payment-gateways', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, title, is_active: true, config: { token, merchant: token, api_key: token, pin: token, min_amount_toman, max_amount_toman } })
+      });
+      const d = await res.json();
+      alert(res.ok ? '✅ درگاه با موفقیت ثبت شد' : `❌ ${d.detail || 'خطا'}`);
+    }
+    async function advBulkReview(action) {
+      const raw = document.getElementById('adv-bulk-ids').value;
+      const payment_ids = raw.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+      const res = await fetch('/api/v1/admin/payments/bulk-review', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payment_ids, action })
+      });
+      const d = await res.json();
+      alert(res.ok ? `✅ تعداد ${d.updated_count} فیش پردازش شد` : `❌ ${d.detail || 'خطا'}`);
+    }
+    async function advPingServer() {
+      const id = document.getElementById('adv-srv-src').value.trim();
+      const res = await fetch(`/api/v1/admin/servers/${id}/ping`, { method: 'POST', credentials: 'include' });
+      const d = await res.json();
+      alert(res.ok ? (d.reachable ? `🟢 آنلاین (${d.latency_ms} ms)` : '🔴 غیرقابل دسترس') : `❌ ${d.detail || 'خطا'}`);
+    }
+    async function advMigrateServer() {
+      const src = document.getElementById('adv-srv-src').value.trim();
+      const target_server_id = document.getElementById('adv-srv-dst').value.trim();
+      const res = await fetch(`/api/v1/admin/servers/${src}/migrate`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_server_id })
+      });
+      const d = await res.json();
+      alert(res.ok ? `✅ ${d.migrated_count} سرویس منتقل شد` : `❌ ${d.detail || 'خطا'}`);
+    }
+    async function advLoadLocationStats() {
+      const res = await fetch('/api/v1/admin/locations/traffic-stats', { credentials: 'include' });
+      const d = await res.json();
+      const box = document.getElementById('adv-loc-stats');
+      box.innerHTML = (d.locations || []).map(l => `${l.location_code} (${l.server_name}): ${l.active_subscriptions} active | ${l.used_gb}/${l.limit_gb} GB`).join('<br>') || 'No data';
+    }
+    async function advLoadReseller() {
+      const uid = document.getElementById('adv-res-uid').value.trim();
+      const res = await fetch(`/api/v1/admin/resellers/${uid}/tenant`, { credentials: 'include' });
+      const d = await res.json();
+      if (!res.ok) return alert(`❌ ${d.detail || 'یافت نشد'}`);
+      document.getElementById('adv-res-brand').value = d.brand_name || '';
+      document.getElementById('adv-res-disc').value = d.discount_percent || 0;
+      document.getElementById('adv-res-quota').value = d.monthly_quota_toman || 0;
+      document.getElementById('adv-res-bot').value = d.bot_username || '';
+    }
+    async function advSaveReseller() {
+      const uid = document.getElementById('adv-res-uid').value.trim();
+      const res = await fetch(`/api/v1/admin/resellers/${uid}/tenant`, {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          brand_name: document.getElementById('adv-res-brand').value.trim(),
+          discount_percent: Number(document.getElementById('adv-res-disc').value || 0),
+          monthly_quota_toman: Number(document.getElementById('adv-res-quota').value || 0),
+          bot_username: document.getElementById('adv-res-bot').value.trim(),
+        })
+      });
+      const d = await res.json();
+      alert(res.ok ? '✅ تنظیمات نماینده ذخیره شد' : `❌ ${d.detail || 'خطا'}`);
+    }
   </script>
 </body>
 </html>
