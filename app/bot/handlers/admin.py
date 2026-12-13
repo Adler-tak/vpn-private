@@ -1112,6 +1112,17 @@ async def approve_payment_by_admin(
     except Exception as e:
         logger.error(f"Error approving payment {payment_id}: {e}", exc_info=True)
         await db_session.rollback()
+        try:
+            from app.bot.notifications import report_renewal_approval_failure
+            await report_renewal_approval_failure(
+                bot=bot,
+                db_session=db_session,
+                payment_id=payment_id,
+                error_text=str(e)[:200],
+                admin_telegram_id=callback.from_user.id,
+            )
+        except Exception as e_report:
+            logger.error(f"Failed to report renewal approval failure for {payment_id}: {e_report}")
         return await callback.answer(f"خطا در ایجاد سرویس در پنل: {str(e)[:180]}", show_alert=True)
 
     admin_first_name = html.escape(callback.from_user.first_name or "")

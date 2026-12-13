@@ -23,7 +23,12 @@ from app.bot.locales.fa import MAIN_MENU_BTNS
 from app.modules.bot_texts.service import get_bot_text
 from app.bot.keyboards.inline import get_subscription_actions_keyboard, get_admin_payment_approval_keyboard
 from app.bot.states.customer import SubRenewState
-from app.bot.notifications import notify_all_admins
+from app.bot.notifications import (
+    notify_all_admins,
+    get_renewal_blocker,
+    report_renewal_blocked,
+    RENEWAL_BLOCKED_CUSTOMER_TEXT,
+)
 from app.core.constants import SubscriptionStatus, UserRole, PaymentMethod, PaymentStatus
 from app.core.config import settings
 from app.services.reseller_service import ResellerService
@@ -411,6 +416,37 @@ async def _resolve_sub_and_prod(
     return sub, product
 
 
+async def _block_renewal_if_unavailable(
+    callback: CallbackQuery,
+    db_user: User,
+    db_session: AsyncSession,
+    sub: Subscription,
+    stage: str,
+) -> bool:
+    """If the service cannot be renewed (inactive inbound/panel), tell the user and PM the admins."""
+    blocker = await get_renewal_blocker(db_session, sub)
+    if not blocker:
+        return False
+    try:
+        await report_renewal_blocked(
+            bot=callback.bot,
+            db_session=db_session,
+            user=db_user,
+            sub=sub,
+            reason=blocker,
+            stage=stage,
+        )
+    except Exception as exc:
+        logger.error(f"Failed to report blocked renewal for sub {sub.id}: {exc}")
+    try:
+        if callback.message:
+            await callback.message.answer(RENEWAL_BLOCKED_CUSTOMER_TEXT, parse_mode="HTML")
+    except Exception as exc:
+        logger.warning(f"Failed to send blocked-renewal notice to user: {exc}")
+    await callback.answer("امکان تمدید موقتاً وجود ندارد.", show_alert=True)
+    return True
+
+
 @router.callback_query(F.data.startswith("sub_renew:") | F.data.startswith("sub_upgrade:"))
 async def handle_sub_renew_start(
     callback: CallbackQuery,
@@ -447,6 +483,9 @@ async def handle_sub_renew_start(
 
     if not sub or sub.user_id != db_user.id:
         return await callback.answer("سرویس یافت نشد یا دسترسی غیرمجاز است.", show_alert=True)
+
+    if await _block_renewal_if_unavailable(callback, db_user, db_session, sub, stage="renew_start"):
+        return
 
     products_res = await db_session.execute(
         select(Product).where(Product.is_active.is_(True)).order_by(Product.sort_order.asc())
@@ -599,6 +638,8 @@ async def handle_sub_renew_wallet(
         return await callback.answer("سرویس یافت نشد.", show_alert=True)
     if not product or not product.is_active:
         return await callback.answer("پلن نامعتبر است.", show_alert=True)
+    if await _block_renewal_if_unavailable(callback, db_user, db_session, sub, stage="renew_wallet"):
+        return
 
     price_toman = product.price_toman
     if db_user.role == UserRole.RESELLER:
@@ -686,6 +727,8 @@ async def handle_sub_renew_c2c(
         return await callback.answer("سرویس یافت نشد.", show_alert=True)
     if not product or not product.is_active:
         return await callback.answer("پلن نامعتبر است.", show_alert=True)
+    if await _block_renewal_if_unavailable(callback, db_user, db_session, sub, stage="renew_c2c"):
+        return
 
     price_toman = product.price_toman
     if db_user.role == UserRole.RESELLER:
