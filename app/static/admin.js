@@ -45,7 +45,7 @@
 
     if (dotEl) {
       dotEl.className = on
-        ? 'toggle-dot w-2 h-2 rounded-full bg-emerald-400 animate-pulse'
+        ? 'toggle-dot w-2 h-2 rounded-full bg-emerald-400'
         : 'toggle-dot w-2 h-2 rounded-full bg-[#71717a]';
     }
     if (labelEl) {
@@ -258,9 +258,9 @@
       var res = await fetch('/api/v1/admin/system/backup-now', { method: 'POST', credentials: 'include' });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.detail || 'خطا در بکاپ');
-      window.showAdvToast('✅ بکاپ ایجاد شد: ' + (data.backup_file || 'ok'), 'success');
+      window.showAdvToast('بکاپ ایجاد شد: ' + (data.backup_file || 'ok'), 'success');
     } catch (err) {
-      window.showAdvToast('❌ ' + (err.message || 'خطا در بکاپ'), 'error');
+      window.showAdvToast(err.message || 'خطا در بکاپ', 'error');
     }
   };
 
@@ -288,7 +288,7 @@
         ? 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10b981]/15 text-[#10b981]'
         : 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#27272a] text-[#a1a1aa]';
       badge.innerHTML = on
-        ? '<span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span><span>' + esc(translateLabel('روشن (فعال)')) + '</span>'
+        ? '<span class="w-1.5 h-1.5 rounded-full bg-[#10b981]"></span><span>' + esc(translateLabel('روشن (فعال)')) + '</span>'
         : '<span class="w-1.5 h-1.5 rounded-full bg-[#a1a1aa]"></span><span>' + esc(translateLabel('خاموش (غیرفعال)')) + '</span>';
     }
   };
@@ -356,11 +356,11 @@
         }
       }
       window.showAdvToast(
-        res.ok ? ('✅ درگاه ' + title + ' با موفقیت ثبت شد') : ('❌ ' + (d.detail || 'خطا در ثبت درگاه')),
+        res.ok ? ('درگاه ' + title + ' با موفقیت ثبت شد') : (d.detail || 'خطا در ثبت درگاه'),
         res.ok ? 'success' : 'error'
       );
     } catch (err) {
-      window.showAdvToast('❌ ' + (err.message || 'خطا در ثبت درگاه'), 'error');
+      window.showAdvToast(err.message || 'خطا در ثبت درگاه', 'error');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -373,7 +373,7 @@
       var raw = (document.getElementById('adv-bulk-ids') && document.getElementById('adv-bulk-ids').value) || '';
       var payment_ids = raw.split(/[\s,]+/).map(function (s) { return s.trim(); }).filter(Boolean);
       if (!payment_ids.length) {
-        window.showAdvToast('❌ شناسه فیشی وارد نشده است.', 'error');
+        window.showAdvToast('شناسه فیشی وارد نشده است.', 'error');
         return;
       }
       var res = await fetch('/api/v1/admin/payments/bulk-review', {
@@ -384,11 +384,11 @@
       });
       var d = await res.json().catch(function () { return {}; });
       window.showAdvToast(
-        res.ok ? ('✅ تعداد ' + (d.updated_count || 0) + ' فیش پردازش شد') : ('❌ ' + (d.detail || 'خطا')),
+        res.ok ? ('تعداد ' + (d.updated_count || 0) + ' فیش پردازش شد') : (d.detail || 'خطا'),
         res.ok ? 'success' : 'error'
       );
     } catch (err) {
-      window.showAdvToast('❌ ' + (err.message || 'خطا'), 'error');
+      window.showAdvToast(err.message || 'خطا', 'error');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -400,7 +400,7 @@
     try {
       var id = ((document.getElementById('adv-srv-src') && document.getElementById('adv-srv-src').value) || '').trim();
       if (!id) {
-        window.showAdvToast('❌ شناسه سرور مبدا را وارد کنید.', 'error');
+        window.showAdvToast('شناسه سرور مبدا را وارد کنید.', 'error');
         return;
       }
       var res = await fetch('/api/v1/admin/servers/' + encodeURIComponent(id) + '/ping', {
@@ -410,12 +410,12 @@
       var d = await res.json().catch(function () { return {}; });
       window.showAdvToast(
         res.ok
-          ? (d.reachable ? ('🟢 سرور آنلاین (' + d.latency_ms + ' ms)') : '🔴 سرور غیرقابل دسترس')
-          : ('❌ ' + (d.detail || 'خطا')),
+          ? (d.reachable ? ('سرور آنلاین (' + d.latency_ms + ' ms)') : 'سرور غیرقابل دسترس')
+          : (d.detail || 'خطا'),
         res.ok && d.reachable ? 'success' : 'error'
       );
     } catch (err) {
-      window.showAdvToast('❌ ' + (err.message || 'خطا'), 'error');
+      window.showAdvToast(err.message || 'خطا', 'error');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -427,7 +427,7 @@
       var src = ((document.getElementById('adv-srv-src') && document.getElementById('adv-srv-src').value) || '').trim();
       var target_server_id = ((document.getElementById('adv-srv-dst') && document.getElementById('adv-srv-dst').value) || '').trim();
       if (!src || !target_server_id) {
-        window.showAdvToast('❌ شناسه سرور مبدا و مقصد الزامی است.', 'error');
+        window.showAdvToast('شناسه سرور مبدا و مقصد الزامی است.', 'error');
         return;
       }
       var res = await fetch('/api/v1/admin/servers/' + encodeURIComponent(src) + '/migrate', {
@@ -438,11 +438,11 @@
       });
       var d = await res.json().catch(function () { return {}; });
       window.showAdvToast(
-        res.ok ? ('✅ ' + (d.migrated_count || 0) + ' سرویس منتقل شد') : ('❌ ' + (d.detail || 'خطا')),
+        res.ok ? ((d.migrated_count || 0) + ' سرویس منتقل شد') : (d.detail || 'خطا'),
         res.ok ? 'success' : 'error'
       );
     } catch (err) {
-      window.showAdvToast('❌ ' + (err.message || 'خطا'), 'error');
+      window.showAdvToast(err.message || 'خطا', 'error');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -456,7 +456,7 @@
       var box = document.getElementById('adv-loc-stats');
       if (!box) return;
       if (!res.ok) {
-        window.showAdvToast('❌ ' + (d.detail || 'خطا در دریافت آمار'), 'error');
+        window.showAdvToast(d.detail || 'خطا در دریافت آمار', 'error');
         return;
       }
       var rows = d.locations || [];
@@ -479,7 +479,7 @@
         }).join('') +
         '</tbody></table>';
     } catch (err) {
-      window.showAdvToast('❌ ' + (err.message || 'خطا'), 'error');
+      window.showAdvToast(err.message || 'خطا', 'error');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -490,22 +490,22 @@
     try {
       var uid = ((document.getElementById('adv-res-uid') && document.getElementById('adv-res-uid').value) || '').trim();
       if (!uid) {
-        window.showAdvToast('❌ شناسه نماینده را وارد کنید.', 'error');
+        window.showAdvToast('شناسه نماینده را وارد کنید.', 'error');
         return;
       }
       var res = await fetch('/api/v1/admin/resellers/' + encodeURIComponent(uid) + '/tenant', { credentials: 'include' });
       var d = await res.json().catch(function () { return {}; });
       if (!res.ok) {
-        window.showAdvToast('❌ ' + (d.detail || 'یافت نشد'), 'error');
+        window.showAdvToast(d.detail || 'یافت نشد', 'error');
         return;
       }
       if (document.getElementById('adv-res-brand')) document.getElementById('adv-res-brand').value = d.brand_name || '';
       if (document.getElementById('adv-res-disc')) document.getElementById('adv-res-disc').value = d.discount_percent || 0;
       if (document.getElementById('adv-res-quota')) document.getElementById('adv-res-quota').value = d.monthly_quota_toman || 0;
       if (document.getElementById('adv-res-bot')) document.getElementById('adv-res-bot').value = d.bot_username || '';
-      window.showAdvToast('✅ اطلاعات نماینده بارگذاری شد', 'success');
+      window.showAdvToast('اطلاعات نماینده بارگذاری شد', 'success');
     } catch (err) {
-      window.showAdvToast('❌ ' + (err.message || 'خطا'), 'error');
+      window.showAdvToast(err.message || 'خطا', 'error');
     }
   };
 
@@ -513,7 +513,7 @@
     try {
       var uid = ((document.getElementById('adv-res-uid') && document.getElementById('adv-res-uid').value) || '').trim();
       if (!uid) {
-        window.showAdvToast('❌ شناسه نماینده را وارد کنید.', 'error');
+        window.showAdvToast('شناسه نماینده را وارد کنید.', 'error');
         return;
       }
       var res = await fetch('/api/v1/admin/resellers/' + encodeURIComponent(uid) + '/tenant', {
@@ -529,11 +529,11 @@
       });
       var d = await res.json().catch(function () { return {}; });
       window.showAdvToast(
-        res.ok ? '✅ تنظیمات نماینده ذخیره شد' : ('❌ ' + (d.detail || 'خطا')),
+        res.ok ? 'تنظیمات نماینده ذخیره شد' : (d.detail || 'خطا'),
         res.ok ? 'success' : 'error'
       );
     } catch (err) {
-      window.showAdvToast('❌ ' + (err.message || 'خطا'), 'error');
+      window.showAdvToast(err.message || 'خطا', 'error');
     }
   };
 

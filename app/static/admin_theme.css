@@ -33,6 +33,14 @@ html[dir="rtl"] * {
   font-family: 'bootstrap-icons' !important;
 }
 .font-mono,
+.font-mono *,
+table,
+.stat-value,
+.badge,
+.nav-count {
+  font-variant-numeric: tabular-nums;
+}
+.font-mono,
 .font-mono * {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Vazirmatn', monospace;
 }
@@ -293,10 +301,13 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
+  min-height: 36px;
+  padding: 0.5rem 1rem;
   background-color: var(--color-cyan);
   color: var(--color-canvas);
   border: 1px solid transparent;
   border-radius: var(--radius-control);
+  font-size: 12.5px;
   font-weight: 600;
   transition: background-color 0.15s ease, opacity 0.15s ease;
 }
@@ -310,10 +321,13 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
+  min-height: 36px;
+  padding: 0.5rem 1rem;
   background-color: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
+  font-size: 12.5px;
   font-weight: 500;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
@@ -324,11 +338,6 @@ body {
 }
 
 /* RTL-Safe Button Toggle (.toggle-btn) */
-@keyframes pulseDot {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-
 .toggle-btn {
   display: inline-flex;
   align-items: center;
@@ -375,7 +384,6 @@ body {
 .toggle-btn.is-on .toggle-dot,
 .toggle-btn[aria-pressed="true"] .toggle-dot {
   background-color: var(--color-emerald);
-  animation: pulseDot 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
 /* Segmented Sub-Tabs ([data-subtab-group]) */
@@ -581,7 +589,7 @@ table tbody td {
   display: none;
 }
 
-/* Modals */
+/* 3-Tier Unified Modal Architecture (SM 440px / MD 640px / LG 840px) */
 div[id^="modal-"] {
   padding: 0.75rem;
   overflow-y: auto;
@@ -592,9 +600,28 @@ div[id^="modal-"] > div:first-child,
   background-color: var(--color-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.52);
   max-height: 90dvh;
   overflow-y: auto;
+  width: 100%;
+}
+
+div[id^="modal-"].modal-sm > div:first-child {
+  max-width: 440px;
+}
+
+div[id^="modal-"].modal-md > div:first-child {
+  max-width: 640px;
+}
+
+div[id^="modal-"].modal-lg > div:first-child {
+  max-width: 840px;
+}
+
+div[id^="modal-"] > div:first-child > div:first-child {
+  padding: 0.9rem 1.25rem;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-surface);
 }
 
 /* Mobile Bottom Nav & Responsive 2-Column Card Table */

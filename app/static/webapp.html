@@ -109,13 +109,13 @@
   <!-- ============================================== -->
   <header class="sticky top-0 z-40 glass-nav px-4 py-3 flex items-center justify-between">
     <div class="flex items-center gap-2.5">
-      <div class="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center text-lg shadow-md shadow-indigo-500/20 border border-indigo-400/20">
-        🛡️
+      <div class="w-9 h-9 rounded-xl bg-[#18181b] border border-[#27272a] text-[#06b6d4] flex items-center justify-center text-base">
+        <i class="bi bi-shield-check"></i>
       </div>
       <div>
         <div class="flex items-center gap-1.5">
-          <span class="font-black text-sm text-white">VPN Private</span>
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="font-bold text-sm text-[#fafafa]">VPN Private</span>
+          <span class="w-1.5 h-1.5 rounded-full bg-[#10b981]"></span>
         </div>
         <div id="user-greeting" class="text-[11px] text-slate-400 truncate max-w-[140px]">در حال بارگذاری...</div>
       </div>
@@ -152,23 +152,22 @@
       </div>
 
       <!-- No Subscription Active Banner -->
-      <div id="no-sub-banner" class="hidden p-6 rounded-3xl glass-card text-center space-y-3 border border-indigo-500/20">
-        <div class="w-16 h-16 rounded-2xl bg-indigo-500/10 text-indigo-400 flex items-center justify-center text-3xl mx-auto">
-          📡
+      <div id="no-sub-banner" class="hidden p-6 rounded-2xl glass-card text-center space-y-3 border border-[#27272a]">
+        <div class="w-12 h-12 rounded-xl bg-[#18181b] border border-[#27272a] text-[#06b6d4] flex items-center justify-center text-xl mx-auto">
+          <i class="bi bi-hdd-network"></i>
         </div>
-        <h3 class="font-bold text-sm text-white">اشتراک فعالی یافت نشد!</h3>
-        <p class="text-xs text-slate-400 leading-relaxed">
+        <h3 class="font-bold text-sm text-[#fafafa]">اشتراک فعالی یافت نشد</h3>
+        <p class="text-xs text-[#a1a1aa] leading-relaxed">
           شما در حال حاضر سرویس فعالی ندارید. می‌توانید با انتخاب یکی از بسته‌های پرسرعت، اشتراک خود را بلافاصله فعال فرمایید.
         </p>
-        <button onclick="switchTab('tab-plans')" class="w-full py-3 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 text-white font-bold text-xs shadow-lg shadow-indigo-600/30 transition flex items-center justify-center gap-2">
+        <button onclick="switchTab('tab-plans')" class="w-full py-3 rounded-xl bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-bold text-xs transition flex items-center justify-center gap-2">
           <i class="bi bi-cart-plus"></i>
           <span>مشاهده و خرید بسته‌ها</span>
         </button>
       </div>
 
       <!-- Active Service Main Card -->
-      <div id="active-sub-card" class="hidden rounded-3xl glass-card p-5 space-y-4 border border-indigo-500/30 relative overflow-hidden pulse-glow">
-        <div class="absolute -top-16 -right-16 w-32 h-32 bg-indigo-500/15 rounded-full blur-2xl pointer-events-none"></div>
+      <div id="active-sub-card" class="hidden rounded-2xl glass-card p-5 space-y-4 border border-[#27272a] relative overflow-hidden">
         
         <!-- Header: Protocol Badge & Expiry Countdown -->
         <div class="flex items-center justify-between relative z-10">
@@ -199,8 +198,8 @@
             </span>
           </div>
           <!-- Progress bar -->
-          <div class="w-full h-3 bg-slate-900/90 rounded-full overflow-hidden p-0.5 border border-slate-800">
-            <div id="sub-progress-bar" class="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-indigo-500 transition-all duration-700" style="width: 0%"></div>
+          <div class="w-full h-2.5 bg-[#18181b] rounded-full overflow-hidden border border-[#27272a]">
+            <div id="sub-progress-bar" class="h-full rounded-full bg-[#06b6d4] transition-all duration-700" style="width: 0%"></div>
           </div>
           <div class="flex items-center justify-between text-[11px] text-slate-400 pt-0.5">
             <span>درصد مصرف: <b id="sub-usage-pct" class="font-mono text-indigo-300">۰٪</b></span>
@@ -209,10 +208,10 @@
         </div>
 
         <!-- Warning Callout if Quota > 80% -->
-        <div id="quota-warning-banner" class="hidden p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center justify-between gap-2">
+        <div id="quota-warning-banner" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="text-base">⚠️</span>
-            <span id="quota-warning-text">بیش از ۸۰٪ حجم شما مصرف شده است!</span>
+            <i class="bi bi-exclamation-triangle text-sm"></i>
+            <span id="quota-warning-text">بیش از ۸۰٪ حجم شما مصرف شده است</span>
           </div>
           <button onclick="openRenewModal()" class="px-2.5 py-1 rounded-xl bg-amber-500 text-slate-950 font-bold text-[11px] hover:bg-amber-400 transition whitespace-nowrap">
             تمدید فوری
@@ -232,29 +231,29 @@
         </div>
 
         <!-- Secondary Action: Renew / Upgrade Button -->
-        <button onclick="openRenewModal()" class="w-full py-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-500 text-white font-bold text-xs transition flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 active:scale-95">
-          <i class="bi bi-arrow-repeat text-base"></i>
+        <button onclick="openRenewModal()" class="w-full py-2.5 rounded-xl bg-[#18181b] hover:bg-[#27272a] border border-[#27272a] text-[#fafafa] font-semibold text-xs transition flex items-center justify-center gap-2 active:scale-95">
+          <i class="bi bi-arrow-repeat text-sm text-[#06b6d4]"></i>
           <span>تمدید یا تغییر و ارتقای پلن</span>
         </button>
 
         <!-- Auto-Renew Toggle Bar -->
-        <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-3">
+        <div class="p-3 rounded-xl bg-[#18181b] border border-[#27272a] flex items-center justify-between gap-3">
           <div class="flex items-center gap-2">
-            <span class="text-base">🔄</span>
+            <i class="bi bi-arrow-clockwise text-[#06b6d4] text-sm"></i>
             <div>
-              <div class="text-xs font-bold text-white">تمدید خودکار از کیف پول</div>
-              <div class="text-[10px] text-slate-400">تمدید خودکار سرویس قبل از اتمام حجم یا زمان</div>
+              <div class="text-xs font-bold text-[#fafafa]">تمدید خودکار از کیف پول</div>
+              <div class="text-[10px] text-[#a1a1aa]">تمدید خودکار سرویس قبل از اتمام حجم یا زمان</div>
             </div>
           </div>
-          <button type="button" id="btn-sub-autorenew" onclick="toggleCurrentSubAutoRenew()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-slate-800/90 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-slate-200 whitespace-nowrap">
-            <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <button type="button" id="btn-sub-autorenew" onclick="toggleCurrentSubAutoRenew()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-[#121215] text-[#a1a1aa] border border-[#27272a] hover:text-[#fafafa] whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full bg-[#71717a]"></span>
             <span>خاموش (غیرفعال)</span>
           </button>
         </div>
 
         <!-- Emergency Grace Button (1 Day / 1 GB) -->
-        <button type="button" id="btn-emergency-grace" onclick="triggerEmergencyGrace()" class="w-full py-2 px-3 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold text-xs transition flex items-center justify-center gap-1.5 active:scale-95">
-          <span>🆘</span>
+        <button type="button" id="btn-emergency-grace" onclick="triggerEmergencyGrace()" class="w-full py-2 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-semibold text-xs transition flex items-center justify-center gap-1.5 active:scale-95">
+          <i class="bi bi-lightning-charge text-sm"></i>
           <span>اتصال اضطراری ۲۴ ساعته (۱ گیگابایت امانی)</span>
         </button>
       </div>
@@ -269,20 +268,20 @@
           <span class="text-[10px] text-slate-400">با ۱ کلیک</span>
         </div>
         <div class="grid grid-cols-3 gap-2 text-center text-xs">
-          <a id="btn-import-v2rayng" href="#" class="p-2.5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-indigo-500/40 transition active:scale-95 flex flex-col items-center gap-1">
-            <span class="text-lg">🤖</span>
-            <span class="font-bold text-slate-200 text-[11px]">v2rayNG</span>
-            <span class="text-[9px] text-emerald-400">اندروید</span>
+          <a id="btn-import-v2rayng" href="#" class="p-2.5 rounded-xl bg-[#18181b] border border-[#27272a] hover:border-[#06b6d4]/40 transition active:scale-95 flex flex-col items-center gap-1">
+            <i class="bi bi-android2 text-base text-[#10b981]"></i>
+            <span class="font-bold text-[#fafafa] text-[11px]">v2rayNG</span>
+            <span class="text-[9px] text-[#a1a1aa]">اندروید</span>
           </a>
-          <a id="btn-import-streisand" href="#" class="p-2.5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-indigo-500/40 transition active:scale-95 flex flex-col items-center gap-1">
-            <span class="text-lg">🍏</span>
-            <span class="font-bold text-slate-200 text-[11px]">Streisand</span>
-            <span class="text-[9px] text-sky-400">آیفون</span>
+          <a id="btn-import-streisand" href="#" class="p-2.5 rounded-xl bg-[#18181b] border border-[#27272a] hover:border-[#06b6d4]/40 transition active:scale-95 flex flex-col items-center gap-1">
+            <i class="bi bi-apple text-base text-[#fafafa]"></i>
+            <span class="font-bold text-[#fafafa] text-[11px]">Streisand</span>
+            <span class="text-[9px] text-[#a1a1aa]">آیفون</span>
           </a>
-          <a id="btn-import-hiddify" href="#" class="p-2.5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-indigo-500/40 transition active:scale-95 flex flex-col items-center gap-1">
-            <span class="text-lg">🚀</span>
-            <span class="font-bold text-slate-200 text-[11px]">Hiddify</span>
-            <span class="text-[9px] text-purple-400">همه سیستم‌ها</span>
+          <a id="btn-import-hiddify" href="#" class="p-2.5 rounded-xl bg-[#18181b] border border-[#27272a] hover:border-[#06b6d4]/40 transition active:scale-95 flex flex-col items-center gap-1">
+            <i class="bi bi-globe text-base text-[#06b6d4]"></i>
+            <span class="font-bold text-[#fafafa] text-[11px]">Hiddify</span>
+            <span class="text-[9px] text-[#a1a1aa]">همه سیستم‌ها</span>
           </a>
         </div>
       </div>
@@ -302,13 +301,13 @@
       </div>
 
       <!-- Flash Sale Countdown Banner -->
-      <div id="flash-sale-banner" class="hidden rounded-3xl p-4 bg-gradient-to-r from-amber-500/20 via-orange-500/20 to-red-500/20 border border-amber-500/40 shadow-xl shadow-amber-500/10 space-y-2">
+      <div id="flash-sale-banner" class="hidden rounded-2xl p-4 bg-[#121215] border border-amber-500/40 space-y-2">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2.5">
-            <span class="text-2xl animate-pulse">⚡️</span>
+            <i class="bi bi-lightning-charge text-lg text-[#f59e0b]"></i>
             <div>
-              <h4 id="flash-sale-title" class="font-bold text-xs text-amber-300">تخفیف ویژه صاعقه‌ای فعال است!</h4>
-              <p id="flash-sale-subtitle" class="text-[10px] text-slate-300">۳۰٪ تخفیف روی تمامی پلن‌ها</p>
+              <h4 id="flash-sale-title" class="font-bold text-xs text-amber-300">تخفیف ویژه صاعقه‌ای فعال است</h4>
+              <p id="flash-sale-subtitle" class="text-[10px] text-[#a1a1aa]">۳۰٪ تخفیف روی تمامی پلن‌ها</p>
             </div>
           </div>
           <div class="text-center bg-slate-950/80 px-2.5 py-1.5 rounded-xl border border-amber-500/30">
@@ -327,18 +326,18 @@
     <!-- TAB 3: WALLET                                  -->
     <!-- ============================================== -->
     <div id="tab-wallet" class="hidden space-y-4">
-      <div class="rounded-3xl glass-card p-6 text-center space-y-3 border border-amber-500/20 relative overflow-hidden">
-        <div class="w-14 h-14 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center text-2xl mx-auto shadow-inner">
-          💰
+      <div class="rounded-2xl glass-card p-6 text-center space-y-3 border border-[#27272a] relative overflow-hidden">
+        <div class="w-12 h-12 rounded-xl bg-[#18181b] border border-[#27272a] text-[#f59e0b] flex items-center justify-center text-xl mx-auto">
+          <i class="bi bi-wallet2"></i>
         </div>
         <div>
-          <div class="text-xs text-slate-400">موجودی کیف پول شما:</div>
-          <div id="wallet-balance-big" class="text-2xl font-black text-white font-mono mt-1">۰ تومان</div>
+          <div class="text-xs text-[#a1a1aa]">موجودی کیف پول شما:</div>
+          <div id="wallet-balance-big" class="text-2xl font-bold text-[#fafafa] font-mono mt-1">۰ تومان</div>
         </div>
-        <p class="text-[11px] text-slate-400 leading-relaxed">
+        <p class="text-[11px] text-[#a1a1aa] leading-relaxed">
           با شارژ کیف پول می‌توانید بدون معطلی و در کسری از ثانیه اشتراک‌های خود را تمدید کرده یا پلن‌های جدید خریداری نمایید.
         </p>
-        <button onclick="openBotWalletTopup()" class="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-bold text-xs shadow-lg shadow-amber-500/25 transition flex items-center justify-center gap-2 active:scale-95">
+        <button onclick="openBotWalletTopup()" class="w-full py-3 rounded-xl bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-bold text-xs transition flex items-center justify-center gap-2 active:scale-95">
           <i class="bi bi-plus-circle text-base"></i>
           <span>شارژ موجودی در ربات تلگرام</span>
         </button>
@@ -349,41 +348,42 @@
     <!-- TAB: LUCKY WHEEL                               -->
     <!-- ============================================== -->
     <div id="tab-wheel" class="hidden space-y-4">
-      <div class="rounded-3xl glass-card p-5 text-center space-y-4 border border-amber-500/20 relative overflow-hidden">
+      <div class="rounded-2xl glass-card p-5 text-center space-y-4 border border-[#27272a] relative overflow-hidden">
         <div class="space-y-1">
-          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-[11px] font-bold text-amber-300">
-            <span>🎡 گردونه شانس و جوایز روزانه</span>
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-[11px] font-semibold text-amber-300">
+            <i class="bi bi-disc"></i>
+            <span>گردونه شانس و جوایز روزانه</span>
           </div>
-          <h3 class="text-sm font-black text-white">شانس خودت رو امروز امتحان کن!</h3>
-          <p class="text-[11px] text-slate-400">برنده ترافیک هدیه، شارژ کیف پول و کدهای تخفیف ویژه شوید</p>
+          <h3 class="text-sm font-bold text-[#fafafa]">شانس خودت رو امروز امتحان کن</h3>
+          <p class="text-[11px] text-[#a1a1aa]">برنده ترافیک هدیه، شارژ کیف پول و کدهای تخفیف ویژه شوید</p>
         </div>
 
         <!-- Wheel Canvas Container -->
         <div class="relative w-64 h-64 mx-auto my-2 flex items-center justify-center">
           <!-- Top pointer arrow -->
-          <div class="absolute -top-3 left-1/2 -translate-x-1/2 z-20 text-3xl filter drop-shadow-[0_2px_8px_rgba(245,158,11,0.6)]">
-            🔻
+          <div class="absolute -top-3 left-1/2 -translate-x-1/2 z-20 text-2xl text-[#f59e0b]">
+            <i class="bi bi-caret-down-fill"></i>
           </div>
-          <canvas id="lucky-wheel-canvas" width="256" height="256" class="rounded-full shadow-2xl border-4 border-slate-800 transition-transform duration-75"></canvas>
+          <canvas id="lucky-wheel-canvas" width="256" height="256" class="rounded-full border-4 border-[#27272a] transition-transform duration-75"></canvas>
           <!-- Center Pin -->
-          <div class="absolute inset-0 m-auto w-10 h-10 rounded-full bg-slate-900 border-2 border-amber-400 shadow-lg flex items-center justify-center text-xs pointer-events-none z-10">
-            🎯
+          <div class="absolute inset-0 m-auto w-9 h-9 rounded-full bg-[#121215] border-2 border-[#f59e0b] flex items-center justify-center text-xs text-[#f59e0b] pointer-events-none z-10">
+            <i class="bi bi-record-circle"></i>
           </div>
         </div>
 
         <!-- Cooldown Box (Visible when already spun today) -->
-        <div id="wheel-cooldown-box" class="hidden p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-1.5">
-          <div class="text-xs text-slate-300 flex items-center justify-center gap-1.5">
-            <span>⏳</span>
-            <span>شما شانس امروز خود را استفاده کرده‌اید!</span>
+        <div id="wheel-cooldown-box" class="hidden p-3.5 rounded-xl bg-[#18181b] border border-[#27272a] space-y-1.5">
+          <div class="text-xs text-[#fafafa] flex items-center justify-center gap-1.5">
+            <i class="bi bi-clock text-[#a1a1aa]"></i>
+            <span>شما شانس امروز خود را استفاده کرده‌اید</span>
           </div>
-          <div class="text-[11px] text-slate-400">زمان باقیمانده تا شانس بعدی:</div>
-          <div id="wheel-timer-text" class="text-base font-black text-amber-400 font-mono tracking-wider">--:--:--</div>
+          <div class="text-[11px] text-[#a1a1aa]">زمان باقیمانده تا شانس بعدی:</div>
+          <div id="wheel-timer-text" class="text-base font-bold text-[#f59e0b] font-mono tracking-wider">--:--:--</div>
         </div>
 
         <!-- Spin Action Button -->
-        <button id="btn-spin-wheel" onclick="spinWebAppWheel()" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black text-xs shadow-xl shadow-amber-500/25 transition flex items-center justify-center gap-2 active:scale-95">
-          <span class="text-base">🎲</span>
+        <button id="btn-spin-wheel" onclick="spinWebAppWheel()" class="w-full py-3 rounded-xl bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-bold text-xs transition flex items-center justify-center gap-2 active:scale-95">
+          <i class="bi bi-arrow-repeat text-sm"></i>
           <span>چرخاندن گردونه شانس</span>
         </button>
 
@@ -397,16 +397,16 @@
     <!-- ============================================== -->
     <div id="tab-gift" class="hidden space-y-4">
       <!-- Section 1: Purchase Gift Card -->
-      <div class="rounded-3xl glass-card p-5 space-y-3.5 border border-pink-500/20">
-        <div class="flex items-center justify-between pb-2 border-b border-slate-800">
+      <div class="rounded-2xl glass-card p-5 space-y-3.5 border border-[#27272a]">
+        <div class="flex items-center justify-between pb-2 border-b border-[#27272a]">
           <div>
-            <h3 class="text-sm font-black text-white flex items-center gap-1.5">
-              <span>🎁</span>
+            <h3 class="text-sm font-bold text-[#fafafa] flex items-center gap-1.5">
+              <i class="bi bi-gift text-[#06b6d4]"></i>
               <span>خرید کارت هدیه اختصاصی برای دوستان</span>
             </h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">یک لینک اختصاصی همراه با پیام تبریک صادر و فوروارد کنید</p>
+            <p class="text-[11px] text-[#a1a1aa] mt-0.5">یک لینک اختصاصی همراه با پیام تبریک صادر و فوروارد کنید</p>
           </div>
-          <span class="text-[10px] px-2 py-0.5 rounded-full bg-pink-500/10 text-pink-400 border border-pink-500/20 font-bold">هدیه فوری</span>
+          <span class="text-[10px] px-2 py-0.5 rounded-full bg-[#18181b] text-[#a1a1aa] border border-[#27272a] font-medium">هدیه فوری</span>
         </div>
 
         <div class="space-y-2.5">
@@ -427,26 +427,26 @@
             <textarea id="gift-note-input" rows="2" placeholder="تولدت مبارک رفیق، اینم اینترنت پرسرعت و بدون قطعی برای تو 🎁" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-pink-500"></textarea>
           </div>
 
-          <button id="btn-create-gift" onclick="submitCreateGiftCard()" class="w-full py-3 rounded-2xl bg-gradient-to-r from-pink-600 via-purple-600 to-indigo-600 hover:from-pink-500 text-white font-bold text-xs shadow-lg shadow-pink-600/25 transition flex items-center justify-center gap-2 active:scale-95">
-            <i class="bi bi-gift-fill text-sm"></i>
+          <button id="btn-create-gift" onclick="submitCreateGiftCard()" class="w-full py-3 rounded-xl bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-bold text-xs transition flex items-center justify-center gap-2 active:scale-95">
+            <i class="bi bi-gift text-sm"></i>
             <span>خرید و صدور کارت هدیه (از کیف پول)</span>
           </button>
         </div>
 
         <!-- Generated Gift Card Result Card -->
-        <div id="gift-card-result-box" class="hidden p-4 rounded-2xl bg-slate-900/90 border border-pink-500/30 space-y-3">
-          <div class="flex items-center justify-between text-xs font-bold text-emerald-400">
-            <span>🎉 کارت هدیه با موفقیت صادر شد!</span>
-            <span id="gift-card-code-badge" class="font-mono text-purple-300 bg-purple-500/10 px-2 py-0.5 rounded border border-purple-500/20"></span>
+        <div id="gift-card-result-box" class="hidden p-4 rounded-xl bg-[#18181b] border border-[#27272a] space-y-3">
+          <div class="flex items-center justify-between text-xs font-bold text-[#10b981]">
+            <span>کارت هدیه با موفقیت صادر شد</span>
+            <span id="gift-card-code-badge" class="font-mono text-[#22d3ee] bg-[#06b6d4]/10 px-2 py-0.5 rounded border border-[#06b6d4]/25"></span>
           </div>
-          <div id="gift-card-preview-text" class="text-[11px] text-slate-300 whitespace-pre-line bg-slate-950 p-2.5 rounded-xl border border-slate-800 font-mono"></div>
+          <div id="gift-card-preview-text" class="text-[11px] text-[#fafafa] whitespace-pre-line bg-[#09090b] p-2.5 rounded-lg border border-[#27272a] font-mono"></div>
           
           <div class="grid grid-cols-2 gap-2 pt-1">
-            <button onclick="copyGiftLink()" id="btn-copy-gift" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95">
+            <button onclick="copyGiftLink()" id="btn-copy-gift" class="py-2.5 rounded-xl bg-[#121215] hover:bg-[#27272a] border border-[#27272a] text-[#fafafa] font-semibold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95">
               <i class="bi bi-clipboard text-xs"></i>
               <span>کپی لینک هدیه</span>
             </button>
-            <a id="btn-share-gift-tg" href="#" target="_blank" rel="noopener noreferrer" class="py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-bold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95 shadow-md">
+            <a id="btn-share-gift-tg" href="#" target="_blank" rel="noopener noreferrer" class="py-2.5 rounded-xl bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-bold text-[11px] transition flex items-center justify-center gap-1.5 active:scale-95">
               <i class="bi bi-telegram text-xs"></i>
               <span>ارسال در تلگرام</span>
             </a>
@@ -455,9 +455,9 @@
       </div>
 
       <!-- Section 2: Redeem Gift Card or Voucher -->
-      <div class="rounded-3xl glass-card p-5 space-y-3 border border-slate-800">
-        <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
-          <span>🎟️</span>
+      <div class="rounded-2xl glass-card p-5 space-y-3 border border-[#27272a]">
+        <h4 class="text-xs font-bold text-[#fafafa] flex items-center gap-1.5">
+          <i class="bi bi-ticket-perforated text-[#06b6d4]"></i>
           <span>فعال‌سازی کارت هدیه یا کد ووچر</span>
         </h4>
         <p class="text-[11px] text-slate-400">اگر کد کارت هدیه یا ووچر دارید، در این بخش وارد کنید:</p>
@@ -593,7 +593,7 @@
         <button onclick="closeRenewModal()" class="w-1/3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">
           انصراف
         </button>
-        <button id="btn-confirm-renew" onclick="submitRenew()" class="w-2/3 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-1.5">
+        <button id="btn-confirm-renew" onclick="submitRenew()" class="w-2/3 py-2.5 rounded-xl bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-bold text-xs transition flex items-center justify-center gap-1.5">
           <span>تأیید و پرداخت از کیف پول</span>
         </button>
       </div>
@@ -601,8 +601,8 @@
   </div>
 
   <!-- Toast Notification Container -->
-  <div id="toast" class="hidden fixed top-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-2xl bg-slate-900 border border-indigo-500/50 text-white text-xs font-bold shadow-2xl flex items-center gap-2 transition-all duration-300">
-    <span id="toast-icon">✅</span>
+  <div id="toast" class="hidden fixed top-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#121215] border border-[#27272a] text-[#fafafa] text-xs font-semibold flex items-center gap-2 transition-all duration-300">
+    <span id="toast-icon" class="inline-flex items-center"><i class="bi bi-check-circle-fill text-[#10b981]"></i></span>
     <span id="toast-msg">پیام اعلان</span>
   </div>
 
@@ -615,8 +615,8 @@
     if (tg) {
       tg.ready();
       tg.expand();
-      if (tg.setHeaderColor) tg.setHeaderColor('#0b0f19');
-      if (tg.setBackgroundColor) tg.setBackgroundColor('#0b0f19');
+      if (tg.setHeaderColor) tg.setHeaderColor('#09090b');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#09090b');
     }
 
     // State
@@ -642,26 +642,21 @@
 
     // Toast utility
     let toastTimeout = null;
-    function showToast(msg, icon = '✅') {
+    function showToast(msg, icon = 'success') {
       const toast = document.getElementById('toast');
-      let normalizedIcon = icon;
+      let iconHtml = '<i class="bi bi-check-circle-fill text-[#10b981]"></i>';
       let hapticType = 'success';
-      if (icon === 'error') {
-        normalizedIcon = '❌';
+      if (icon === 'error' || icon === '❌') {
+        iconHtml = '<i class="bi bi-x-circle-fill text-[#ef4444]"></i>';
         hapticType = 'error';
-      } else if (icon === 'success') {
-        normalizedIcon = '✅';
-        hapticType = 'success';
-      } else if (icon === 'warning') {
-        normalizedIcon = '⚠️';
+      } else if (icon === 'warning' || icon === '⚠️') {
+        iconHtml = '<i class="bi bi-exclamation-triangle-fill text-[#f59e0b]"></i>';
         hapticType = 'warning';
-      } else if (icon === '❌') {
-        hapticType = 'error';
-      } else if (icon === '⚠️') {
-        hapticType = 'warning';
+      } else if (icon === '🎁' || icon === 'gift') {
+        iconHtml = '<i class="bi bi-gift-fill text-[#06b6d4]"></i>';
       }
       document.getElementById('toast-msg').textContent = String(msg ?? '');
-      document.getElementById('toast-icon').textContent = normalizedIcon;
+      document.getElementById('toast-icon').innerHTML = iconHtml;
       toast.classList.remove('hidden');
       if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred(hapticType);
       if (toastTimeout) clearTimeout(toastTimeout);
@@ -745,7 +740,7 @@
       btn.dataset.enabled = isEnabled ? 'true' : 'false';
       if (isEnabled) {
         btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 whitespace-nowrap';
-        btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>روشن (فعال)</span>';
+        btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>روشن (فعال)</span>';
       } else {
         btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm bg-slate-800/90 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-slate-200 whitespace-nowrap';
         btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-slate-500"></span><span>خاموش (غیرفعال)</span>';
@@ -836,11 +831,11 @@
       const bar = document.getElementById('sub-progress-bar');
       bar.style.width = `${Math.min(100, sub.usage_percentage)}%`;
       if (sub.usage_percentage >= 90) {
-        bar.className = 'h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-500 transition-all duration-700';
+        bar.className = 'h-full rounded-full bg-[#ef4444] transition-all duration-700';
       } else if (sub.usage_percentage >= 75) {
-        bar.className = 'h-full rounded-full bg-gradient-to-r from-amber-500 to-teal-400 transition-all duration-700';
+        bar.className = 'h-full rounded-full bg-[#f59e0b] transition-all duration-700';
       } else {
-        bar.className = 'h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-700';
+        bar.className = 'h-full rounded-full bg-[#06b6d4] transition-all duration-700';
       }
 
       // 80% / 95% Quota warning banner
@@ -849,8 +844,8 @@
         warningBanner.classList.remove('hidden');
         document.getElementById('quota-warning-text').innerText = 
           sub.usage_percentage >= 95 
-            ? '⚠️ هشدار فوری: ۹۵٪ از حجم اشتراک مصرف شده است!' 
-            : '⚠️ هشدار مصرف: ۸۰٪ از حجم اشتراک مصرف شده است!';
+            ? 'هشدار فوری: ۹۵٪ از حجم اشتراک مصرف شده است' 
+            : 'هشدار مصرف: ۸۰٪ از حجم اشتراک مصرف شده است';
       } else {
         warningBanner.classList.add('hidden');
       }
@@ -904,10 +899,10 @@
             <div class="flex items-center gap-1.5">
               <span class="font-bold text-xs text-white">${escapeHtml(p.name)}</span>
               ${p.is_featured ? '<span class="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold">ویژه</span>' : ''}
-              ${p.discount_percent > 0 ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">⚡️ ${escapeHtml(p.discount_percent)}٪ صاعقه‌ای</span>` : ''}
+              ${p.discount_percent > 0 ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">${escapeHtml(p.discount_percent)}٪ ویژه</span>` : ''}
             </div>
-            <div class="text-[11px] text-slate-400">
-              📊 ${escapeHtml(p.traffic_gb)} گیگابایت | ⏳ ${escapeHtml(p.duration_days)} روز اعتبار
+            <div class="text-[11px] text-[#a1a1aa]">
+              ${escapeHtml(p.traffic_gb)} گیگابایت · ${escapeHtml(p.duration_days)} روز اعتبار
             </div>
             <div class="pt-0.5">
               ${p.discount_percent > 0 ? `
@@ -927,14 +922,14 @@
               <button type="button" data-product-id="${escapeHtml(p.id)}" onclick="pickProductForRenew(this.dataset.productId)" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-indigo-600/20 whitespace-nowrap">
                 تمدید
               </button>
-              <button type="button" data-product-id="${escapeHtml(p.id)}" onclick="buyProductDirectly(this.dataset.productId, this)" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-emerald-600/20 whitespace-nowrap flex items-center gap-1">
-                <span>🛒</span>
+              <button type="button" data-product-id="${escapeHtml(p.id)}" onclick="buyProductDirectly(this.dataset.productId, this)" class="px-3 py-1.5 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-bold text-xs transition active:scale-95 whitespace-nowrap flex items-center gap-1">
+                <i class="bi bi-cart-plus text-xs"></i>
                 <span>خرید جدید</span>
               </button>
             </div>
           ` : `
-            <button type="button" data-product-id="${escapeHtml(p.id)}" onclick="buyProductDirectly(this.dataset.productId, this)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow-md shadow-emerald-600/20 whitespace-nowrap flex items-center gap-1">
-              <span>🛒</span>
+            <button type="button" data-product-id="${escapeHtml(p.id)}" onclick="buyProductDirectly(this.dataset.productId, this)" class="px-3.5 py-2 rounded-lg bg-[#06b6d4] hover:bg-[#0891b2] text-[#09090b] font-bold text-xs transition active:scale-95 whitespace-nowrap flex items-center gap-1">
+              <i class="bi bi-cart-plus text-xs"></i>
               <span>خرید اشتراک</span>
             </button>
           `}
@@ -1409,7 +1404,7 @@
           alertBox.textContent = data.detail || data.message || 'خطا در چرخش گردونه';
           alertBox.classList.remove('hidden');
           btn.disabled = false;
-          btn.innerHTML = '<span class="text-base">🎲</span> <span>چرخاندن گردونه شانس</span>';
+          btn.innerHTML = '<i class="bi bi-arrow-repeat text-sm"></i> <span>چرخاندن گردونه شانس</span>';
           return;
         }
 
@@ -1443,11 +1438,11 @@
             isSpinning = false;
             btn.classList.add('hidden');
             alertBox.className = winningPrize.type === 'empty'
-              ? 'p-3.5 rounded-2xl bg-slate-900 border border-slate-700 text-slate-300 text-xs font-bold'
-              : 'p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold shadow-lg';
-            alertBox.textContent = `🎉 ${data.message || ''}`;
+              ? 'p-3.5 rounded-xl bg-[#18181b] border border-[#27272a] text-[#a1a1aa] text-xs font-bold'
+              : 'p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold';
+            alertBox.textContent = `${data.message || ''}`;
             alertBox.classList.remove('hidden');
-            showToast(data.message || 'جایزه شما ثبت شد', '🎁');
+            showToast(data.message || 'جایزه شما ثبت شد', 'gift');
             if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
             initApp();
             startWheelCooldownTimer(24 * 3600);
@@ -1531,7 +1526,7 @@
         document.getElementById('btn-share-gift-tg').href = `https://t.me/share/url?url=${encodeURIComponent(lastGeneratedGiftLink)}&text=${encodeURIComponent(data.product_name || '')}`;
         document.getElementById('gift-card-result-box').classList.remove('hidden');
 
-        showToast('کارت هدیه با موفقیت صادر شد! 🎉', 'success');
+        showToast('کارت هدیه با موفقیت صادر شد', 'success');
         initApp();
       } catch (err) {
         showToast('خطا در برقراری ارتباط: ' + err.message, 'error');
@@ -1590,7 +1585,7 @@
           alertBox.className = 'p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold';
           alertBox.textContent = data.message || 'کارت هدیه با موفقیت فعال شد!';
           alertBox.classList.remove('hidden');
-          showToast('کارت هدیه با موفقیت فعال شد! 🎉', 'success');
+          showToast('کارت هدیه با موفقیت فعال شد', 'success');
           document.getElementById('redeem-code-input').value = '';
           initApp();
         } else {
