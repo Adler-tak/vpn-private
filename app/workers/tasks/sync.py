@@ -29,7 +29,13 @@ def _clear_quota_alert(sub_id) -> None:
 
 
 async def _check_and_send_quota_alert(session, sub: Subscription, ratio: float) -> None:
-    """Send proactive 80% or 95% quota warning to customer with direct renew and upgrade buttons."""
+    """Send proactive 80% or 95% quota warning to customer (max once per 24h)."""
+    from app.services.smart_alert_service import SmartAlertService
+
+    now = datetime.now(timezone.utc)
+    if SmartAlertService.is_alert_on_cooldown(sub, now, SmartAlertService.ALERT_COOLDOWN_HOURS):
+        return
+
     level = 95 if ratio >= 0.95 else (80 if ratio >= 0.80 else 0)
     if level == 0:
         return
@@ -95,6 +101,9 @@ async def _check_and_send_quota_alert(session, sub: Subscription, ratio: float) 
                 parse_mode="HTML",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows),
             )
+            sub.last_alert_at = now
+            sub.alert_traffic_sent = True
+            await session.commit()
             logger.info(f"Sent {level}% quota alert to telegram user {user.telegram_id} for sub {sub.client_email}")
         finally:
             await bot.session.close()

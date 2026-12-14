@@ -21,6 +21,23 @@ class SmartAlertService:
 
     TRAFFIC_ALERT_THRESHOLD = 0.80  # 80% consumed
     TIME_ALERT_DAYS = 3  # 3 days before expiration
+    ALERT_COOLDOWN_HOURS = 24  # Max 1 alert per 24h per subscription
+
+    @staticmethod
+    def is_alert_on_cooldown(
+        sub: Subscription,
+        now: Optional[datetime] = None,
+        hours: int = 24,
+    ) -> bool:
+        last_at = getattr(sub, "last_alert_at", None)
+        if not last_at:
+            return False
+        cur = now or datetime.now(timezone.utc)
+        if last_at.tzinfo is None:
+            last_at = last_at.replace(tzinfo=timezone.utc)
+        if cur.tzinfo is None:
+            cur = cur.replace(tzinfo=timezone.utc)
+        return (cur - last_at).total_seconds() < (hours * 3600)
 
     @classmethod
     async def process_smart_alerts(
@@ -50,6 +67,9 @@ class SmartAlertService:
 
         try:
             for sub in active_subs:
+                if cls.is_alert_on_cooldown(sub, now, cls.ALERT_COOLDOWN_HOURS):
+                    continue
+
                 user = await session.get(User, sub.user_id)
                 if not user or not user.telegram_id:
                     continue
@@ -59,7 +79,7 @@ class SmartAlertService:
 
                 # 1. Traffic threshold check (80% consumed)
                 should_alert_traffic = False
-                if limit_b > 0 and not sub.alert_traffic_sent:
+                if limit_b > 0:
                     usage_ratio = used_b / limit_b
                     if usage_ratio >= cls.TRAFFIC_ALERT_THRESHOLD:
                         should_alert_traffic = True
@@ -67,7 +87,7 @@ class SmartAlertService:
                 # 2. Expiry time check (3 days or less remaining)
                 should_alert_time = False
                 rem_days = 0
-                if sub.expires_at and not sub.alert_time_sent:
+                if sub.expires_at and not should_alert_traffic:
                     exp = sub.expires_at if sub.expires_at.tzinfo else sub.expires_at.replace(tzinfo=timezone.utc)
                     diff = exp - now
                     if 0 < diff.total_seconds() <= (cls.TIME_ALERT_DAYS * 86400):
@@ -126,6 +146,7 @@ class SmartAlertService:
                             parse_mode="HTML",
                         )
                         sub.alert_traffic_sent = True
+                        sub.last_alert_at = now
                         traffic_alerts_sent += 1
                     except Exception as send_err:
                         logger.warning(f"Failed to send traffic alert to {user.telegram_id}: {send_err}")
@@ -148,6 +169,7 @@ class SmartAlertService:
                             parse_mode="HTML",
                         )
                         sub.alert_time_sent = True
+                        sub.last_alert_at = now
                         time_alerts_sent += 1
                     except Exception as send_err:
                         logger.warning(f"Failed to send time alert to {user.telegram_id}: {send_err}")

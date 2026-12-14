@@ -207,6 +207,8 @@ async def lifespan(app: FastAPI):
                     sync_conn.execute(text("ALTER TABLE subscriptions ADD COLUMN alert_traffic_sent BOOLEAN DEFAULT 0"))
                 if "alert_time_sent" not in sub_cols:
                     sync_conn.execute(text("ALTER TABLE subscriptions ADD COLUMN alert_time_sent BOOLEAN DEFAULT 0"))
+                if "last_alert_at" not in sub_cols:
+                    sync_conn.execute(text("ALTER TABLE subscriptions ADD COLUMN last_alert_at DATETIME"))
                 if "last_auto_renew_attempt" not in sub_cols:
                     sync_conn.execute(text("ALTER TABLE subscriptions ADD COLUMN last_auto_renew_attempt DATETIME"))
                 if "allowed_locations" not in sub_cols:

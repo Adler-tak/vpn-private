@@ -37,6 +37,7 @@ class Subscription(Base):
     auto_renew = Column(Boolean, default=False, nullable=False)
     alert_traffic_sent = Column(Boolean, default=False, nullable=False)
     alert_time_sent = Column(Boolean, default=False, nullable=False)
+    last_alert_at = Column(DateTime(timezone=True), nullable=True)
     last_auto_renew_attempt = Column(DateTime(timezone=True), nullable=True)
     allowed_locations = Column(Text, nullable=True)  # Comma-separated location codes or ALL for manual configs
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
