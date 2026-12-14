@@ -806,35 +806,38 @@
           <div id="global-search-results" class="global-results" hidden></div>
         </div>
 
-        <!-- Realtime VPS Hardware Widget (Desktop >=1700px only, hidden below via admin_theme.css) -->
-        <div id="vps-hardware-widget" dir="ltr" class="items-center gap-3 bg-[#121215] border border-[#27272a] rounded-lg px-3 py-1.5 text-xs flex-shrink-0">
-          <div class="flex items-center gap-1.5" title="پردازنده سرور">
-            <i class="bi bi-cpu text-[#06b6d4]"></i>
-            <span class="text-[#a1a1aa] font-medium">CPU:</span>
-            <span id="vps-cpu-val" class="font-mono font-semibold text-[#fafafa]">-%</span>
-            <div class="w-9 h-1.5 bg-[#27272a] rounded-full overflow-hidden">
+        <!-- Compact VPS Hardware Status Chip + Popover (Desktop >=1280px) -->
+        <div id="vps-hardware-widget" dir="ltr" class="vps-chip-wrap hidden xl:inline-flex relative flex-shrink-0">
+          <button type="button" onclick="this.parentElement.classList.toggle('is-open')" class="vps-chip-btn" title="وضعیت سخت‌افزار سرور">
+            <span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse flex-shrink-0"></span>
+            <i class="bi bi-cpu text-[#06b6d4] text-xs"></i>
+            <span id="vps-cpu-val" class="font-mono font-semibold text-[#fafafa] text-[11px]">-%</span>
+            <span class="h-3 w-px bg-[#27272a]"></span>
+            <i class="bi bi-memory text-[#06b6d4] text-xs"></i>
+            <span id="vps-ram-val" class="font-mono font-semibold text-[#fafafa] text-[11px]">- / - GB</span>
+            <i class="bi bi-chevron-down text-[10px] text-[#a1a1aa]"></i>
+          </button>
+          <div class="vps-chip-popover">
+            <div class="flex items-center justify-between text-[11px] text-[#a1a1aa] mb-1">
+              <span class="flex items-center gap-1.5"><i class="bi bi-cpu text-[#06b6d4]"></i>CPU</span>
+            </div>
+            <div class="w-full h-1.5 bg-[#27272a] rounded-full overflow-hidden mb-2.5">
               <div id="vps-cpu-bar" class="h-full bg-[#06b6d4] rounded-full transition-all duration-500" style="width: 0%"></div>
             </div>
-          </div>
-          <div class="h-3 w-px bg-[#27272a]"></div>
-          <div class="flex items-center gap-1.5" title="حافظه رم">
-            <i class="bi bi-memory text-[#06b6d4]"></i>
-            <span class="text-[#a1a1aa] font-medium">RAM:</span>
-            <span dir="ltr" id="vps-ram-val" class="font-mono font-semibold text-[#fafafa]">- / - GB</span>
-            <div class="w-9 h-1.5 bg-[#27272a] rounded-full overflow-hidden">
+            <div class="flex items-center justify-between text-[11px] text-[#a1a1aa] mb-1">
+              <span class="flex items-center gap-1.5"><i class="bi bi-memory text-[#06b6d4]"></i>RAM</span>
+            </div>
+            <div class="w-full h-1.5 bg-[#27272a] rounded-full overflow-hidden mb-3">
               <div id="vps-ram-bar" class="h-full bg-[#06b6d4] rounded-full transition-all duration-500" style="width: 0%"></div>
             </div>
-          </div>
-          <div class="h-3 w-px bg-[#27272a]"></div>
-          <div class="flex items-center gap-1.5" title="فضای دیسک">
-            <i class="bi bi-hdd-network text-[#10b981]"></i>
-            <span class="text-[#a1a1aa] font-medium">Disk:</span>
-            <span dir="ltr" id="vps-disk-val" class="font-mono font-semibold text-[#fafafa]">- / - GB</span>
-          </div>
-          <div class="h-3 w-px bg-[#27272a]"></div>
-          <div class="flex items-center gap-1.5" title="آپ‌تایم">
-            <i class="bi bi-clock-history text-[#f59e0b]"></i>
-            <span id="vps-uptime-val" class="font-mono text-[#a1a1aa]">Up: -</span>
+            <div class="flex items-center justify-between gap-3 py-1.5 border-t border-[#27272a] text-[11px]">
+              <span class="text-[#a1a1aa] flex items-center gap-1.5"><i class="bi bi-hdd-network text-[#10b981]"></i>Disk</span>
+              <span id="vps-disk-val" class="font-mono font-semibold text-[#fafafa]">- / - GB</span>
+            </div>
+            <div class="flex items-center justify-between gap-3 pt-1.5 border-t border-[#27272a] text-[11px]">
+              <span class="text-[#a1a1aa] flex items-center gap-1.5"><i class="bi bi-clock-history text-[#f59e0b]"></i>Uptime</span>
+              <span id="vps-uptime-val" class="font-mono text-[#fafafa]">Up: -</span>
+            </div>
           </div>
         </div>
 

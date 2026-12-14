@@ -147,11 +147,49 @@ body {
   border-bottom: 1px solid var(--color-border);
 }
 
-/* Keep header uncluttered: hardware telemetry lives in Dashboard/Servers below 1700px */
-@media (max-width: 1699px) {
-  #vps-hardware-widget {
-    display: none;
-  }
+/* Compact VPS Hardware Chip & Popover */
+.vps-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 34px;
+  padding: 0 0.65rem;
+  border-radius: var(--radius-control);
+  background-color: var(--color-card);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.vps-chip-btn:hover {
+  border-color: #3f3f46;
+  background-color: var(--color-surface);
+}
+.vps-chip-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 240px;
+  padding: 0.75rem;
+  border-radius: var(--radius-card);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px);
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
+  pointer-events: none;
+}
+.vps-chip-wrap:hover .vps-chip-popover,
+.vps-chip-wrap:focus-within .vps-chip-popover,
+.vps-chip-wrap.is-open .vps-chip-popover {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  pointer-events: auto;
 }
 
 /* Unified Global Search */
