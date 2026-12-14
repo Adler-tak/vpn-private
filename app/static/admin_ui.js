@@ -432,6 +432,37 @@
     show(conf.tabs.some(function (t) { return t[0] === saved; }) ? saved : conf.tabs[0][0]);
   }
 
+  function syncTableDataLabels(root) {
+    var scope = root && root.querySelectorAll ? root : document;
+    var tables = scope.querySelectorAll('table');
+    tables.forEach(function (tbl) {
+      var ths = tbl.querySelectorAll('thead th');
+      if (!ths.length) return;
+      var labels = [];
+      ths.forEach(function (th) {
+        labels.push((th.textContent || '').replace(/\s+/g, ' ').trim());
+      });
+      tbl.querySelectorAll('tbody tr').forEach(function (tr) {
+        var tds = tr.querySelectorAll(':scope > td');
+        if (tds.length <= 1) return;
+        tds.forEach(function (td, idx) {
+          if (td.hasAttribute('colspan')) return;
+          var lbl = labels[idx] || '';
+          if (lbl && td.getAttribute('data-label') !== lbl) {
+            td.setAttribute('data-label', lbl);
+          }
+        });
+      });
+    });
+  }
+  window.syncTableDataLabels = syncTableDataLabels;
+
+  var _labelTimer = null;
+  function scheduleTableLabelSync() {
+    if (_labelTimer) clearTimeout(_labelTimer);
+    _labelTimer = setTimeout(function () { syncTableDataLabels(document); }, 60);
+  }
+
   function initAllUi() {
     document.querySelectorAll('[data-subtab-group]').forEach(initSubTabGroup);
     if (typeof VIEW_TABS !== 'undefined') {
@@ -445,6 +476,12 @@
     var login = document.getElementById('login-view');
     if (login && !login.querySelector('.lang-switch')) {
       login.appendChild(buildSwitch('lang-switch-login'));
+    }
+    syncTableDataLabels(document);
+    var tabContainer = document.getElementById('tab-container');
+    if (tabContainer && typeof MutationObserver !== 'undefined' && !tabContainer.dataset.labelObserver) {
+      tabContainer.dataset.labelObserver = '1';
+      new MutationObserver(scheduleTableLabelSync).observe(tabContainer, { childList: true, subtree: true });
     }
     if (lang === 'en') startEnglish();
   }

@@ -566,7 +566,7 @@
     <div id="mobile-sidebar-backdrop" onclick="toggleMobileSidebar()" class="hidden fixed inset-0 bg-[#09090b]/80 backdrop-blur-sm z-40 transition-opacity lg:hidden"></div>
 
     <!-- SIDEBAR -->
-    <aside id="admin-sidebar" class="sidebar-closed fixed inset-y-0 start-0 z-50 w-72 lg:w-64 h-full max-h-screen bg-[#09090b] border-e border-[#27272a] flex flex-col justify-between flex-shrink-0 select-none transition-transform duration-300 ease-in-out lg:static overflow-y-auto custom-scroll">
+    <aside id="admin-sidebar" class="sidebar-closed fixed inset-y-0 start-0 z-50 w-72 max-w-[85vw] lg:w-64 h-full max-h-screen bg-[#09090b] border-e border-[#27272a] flex flex-col justify-between flex-shrink-0 select-none transition-transform duration-300 ease-in-out lg:static overflow-y-auto custom-scroll">
       <div class="flex-1 overflow-y-auto custom-scroll min-h-0">
         <!-- Brand Header -->
         <div class="p-4 flex items-center justify-between border-b border-[#27272a]">
@@ -780,13 +780,13 @@
       <!-- Top Bar -->
       <header class="h-14 sm:h-16 border-b border-[#27272a] bg-[#09090b] px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-4 flex-shrink-0 z-20">
         <!-- Start: Mobile menu, Title & Live Pill -->
-        <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-shrink-0">
+        <div class="flex items-center gap-2 sm:gap-3 flex-1 md:flex-initial min-w-0">
           <button id="mobile-menu-btn" type="button" onclick="toggleMobileSidebar()" class="lg:hidden w-9 h-9 rounded-lg bg-[#18181b] border border-[#27272a] text-[#fafafa] hover:border-[#3f3f46] flex items-center justify-center text-lg transition flex-shrink-0" title="منو">
             <i id="mobile-menu-icon" class="bi bi-list"></i>
           </button>
 
           <div class="flex items-center gap-2 min-w-0">
-            <h2 id="top-title" class="text-xs sm:text-base font-bold text-[#fafafa] tracking-tight truncate max-w-[125px] sm:max-w-[220px] lg:max-w-none">داشبورد و آمار سامانه</h2>
+            <h2 id="top-title" class="text-xs sm:text-base font-bold text-[#fafafa] tracking-tight truncate min-w-0 sm:max-w-[220px] lg:max-w-none">داشبورد و آمار سامانه</h2>
             <div class="hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#10b981]/10 border border-[#10b981]/25 text-[10px] font-medium text-[#10b981] flex-shrink-0">
               <span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span>
               <span>سیستم فعال</span>
@@ -795,7 +795,7 @@
         </div>
 
         <!-- Center: Unified Global Search + Ctrl+K -->
-        <div class="global-search" id="header-global-search">
+        <div class="global-search hidden md:block" id="header-global-search">
           <div class="relative flex items-center">
             <i class="bi bi-search absolute start-3 text-[#a1a1aa] text-xs pointer-events-none"></i>
             <input type="search" id="global-search-input" placeholder="جستجو در بخش‌ها، کاربران و کانفیگ‌ها..." class="ps-9 sm:pe-16 pe-3" autocomplete="off">
@@ -840,7 +840,12 @@
 
         <!-- End: Compact non-wrapping cluster -->
         <div class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-          <div id="header-lang-switch-slot" class="flex items-center"></div>
+          <div id="header-lang-switch-slot" class="hidden sm:flex items-center"></div>
+
+          <button type="button" data-ctrlk-open title="جستجوی سریع"
+            class="md:hidden w-8 h-8 rounded-lg bg-[#18181b] hover:bg-[#27272a] text-[#a1a1aa] hover:text-[#fafafa] flex items-center justify-center border border-[#27272a] transition">
+            <i class="bi bi-search text-sm"></i>
+          </button>
 
           <div id="topbar-latency-badge" class="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#121215] border border-[#27272a] text-[11px] font-mono" title="تاخیر شبکه">
             <span class="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-pulse"></span>
@@ -4292,7 +4297,7 @@
           <div id="prod-usd-preview" class="text-[11px] text-[#a1a1aa]">معادل تقریبی به تومان محاسبه می‌شود</div>
         </div>
 
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label class="block text-xs text-[#a1a1aa] mb-1.5">قیمت (تومان)</label>
             <input type="number" id="prod-price" dir="ltr" class="w-full px-3 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm font-mono focus:border-[#06b6d4] focus:outline-none">
@@ -4462,7 +4467,7 @@
           <div>
             <label class="block text-xs text-[#a1a1aa] mb-1.5">رمز عبور</label>
             <div class="relative">
-              <input type="password" id="add-panel-password" dir="ltr" class="w-full ps-3 pe-9 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm font-mono focus:border-[#06b6d4] focus:outline-none">
+              <input type="password" id="add-panel-password" dir="ltr" class="w-full ps-3 pe-10 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm font-mono focus:border-[#06b6d4] focus:outline-none">
               <button type="button" onclick="togglePassVisibility('add-panel-password', 'eye-add-panel')" class="absolute end-2.5 top-1/2 -translate-y-1/2 text-[#71717a] hover:text-[#fafafa]"><i id="eye-add-panel" class="bi bi-eye"></i></button>
             </div>
           </div>
