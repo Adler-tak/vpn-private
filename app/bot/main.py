@@ -233,6 +233,18 @@ async def run_bot():
         watcher_task = asyncio.create_task(_watch_bot_token())
 
         try:
+            from aiogram.types import BotCommand
+            await bot.set_my_commands([
+                BotCommand(command="start", description="🏠 شروع مجدد و منوی اصلی"),
+                BotCommand(command="buy", description="🛒 خرید سرویس جدید"),
+                BotCommand(command="services", description="📦 سرویس‌های من و تمدید"),
+                BotCommand(command="wallet", description="💳 کیف پول و شارژ حساب"),
+                BotCommand(command="support", description="💬 پشتیبانی"),
+            ])
+        except Exception as cmd_err:
+            logger.warning(f"Failed to register Telegram bot commands: {cmd_err}")
+
+        try:
             await dp.start_polling(bot)
         finally:
             stop_event.set()
