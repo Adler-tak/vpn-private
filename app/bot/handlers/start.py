@@ -27,6 +27,7 @@ router = Router()
 
 
 @router.message(CommandStart())
+@router.message(F.text == "🔄 شروع مجدد / منوی اصلی")
 async def handle_start(
     message: Message,
     command: CommandObject,

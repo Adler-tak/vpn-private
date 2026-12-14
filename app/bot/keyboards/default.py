@@ -66,6 +66,7 @@ def get_main_reply_keyboard(is_admin: bool = False, is_reseller: bool = False) -
         ],
         [
             KeyboardButton(text=MAIN_MENU_BTNS["rules"]),
+            KeyboardButton(text="🔄 شروع مجدد / منوی اصلی"),
         ],
     ])
     admin_row = []
