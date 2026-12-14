@@ -9949,18 +9949,24 @@
       img.style.transform = 'scale(1) rotate(0deg)';
       if (loading) loading.classList.remove('hidden');
       if (errorEl) errorEl.classList.add('hidden');
-      img.classList.add('opacity-0');
+      img.classList.add('hidden', 'opacity-0');
 
-      img.onload = () => {
+      const showLoadedImg = () => {
         if (loading) loading.classList.add('hidden');
-        img.classList.remove('opacity-0');
+        img.classList.remove('hidden', 'opacity-0');
       };
+
+      img.onload = showLoadedImg;
       img.onerror = () => {
         if (loading) loading.classList.add('hidden');
+        img.classList.add('hidden');
         if (errorEl) errorEl.classList.remove('hidden');
       };
 
       img.src = imgUrl;
+      if (img.complete && img.naturalWidth > 0) {
+        showLoadedImg();
+      }
       if (code) {
         if (trackingCode) {
           code.textContent = `رهگیری: ${trackingCode}`;
@@ -9979,6 +9985,7 @@
       const img = document.getElementById('receipt-lightbox-img');
       if (img) {
         img.src = '';
+        img.classList.add('hidden', 'opacity-0');
         img.style.transform = 'scale(1) rotate(0deg)';
       }
       document.body.style.overflow = '';
