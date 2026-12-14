@@ -188,19 +188,6 @@ async def run_bot():
         current_token = bot.token
         logger.info(f"Starting VPN Private Telegram Bot session (token: ...{current_token[-6:] if current_token else 'none'})...")
 
-        # Configure Telegram Chat Menu Button to open Mini App directly
-        try:
-            from aiogram.types import MenuButtonWebApp, WebAppInfo
-            from app.bot.keyboards.default import get_effective_webapp_url
-            webapp_url = get_effective_webapp_url()
-            if webapp_url.startswith("https://"):
-                await bot.set_chat_menu_button(
-                    menu_button=MenuButtonWebApp(text="App", web_app=WebAppInfo(url=webapp_url))
-                )
-                logger.info(f"Telegram Chat Menu Button set to WebApp: {webapp_url}")
-        except Exception as mb_err:
-            logger.debug(f"Could not set chat menu button: {mb_err}")
-
         stop_event = asyncio.Event()
 
         async def _watch_bot_token():
@@ -242,6 +229,8 @@ async def run_bot():
                 BotCommand(command="support", description="💬 پشتیبانی"),
             ])
             await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+            mb = await bot.get_chat_menu_button()
+            logger.info(f"Telegram Chat Menu Button set to: {mb.type}")
         except Exception as cmd_err:
             logger.warning(f"Failed to register Telegram bot commands: {cmd_err}")
 
