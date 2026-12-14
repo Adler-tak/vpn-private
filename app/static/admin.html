@@ -855,6 +855,11 @@
             <span id="topbar-latency-val" class="font-semibold text-[#10b981]" dir="ltr">22 ms</span>
           </div>
 
+          <button type="button" id="theme-toggle-btn" onclick="toggleAdminTheme()" title="تغییر تم روشن / تاریک"
+            class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#18181b] hover:bg-[#27272a] text-[#a1a1aa] hover:text-[#fafafa] flex items-center justify-center border border-[#27272a] transition">
+            <i id="theme-toggle-icon" class="bi bi-sun text-sm sm:text-base"></i>
+          </button>
+
           <button type="button" onclick="refreshAllData()" title="بروزرسانی داده‌ها"
             class="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#18181b] hover:bg-[#27272a] text-[#a1a1aa] hover:text-[#fafafa] flex items-center justify-center border border-[#27272a] transition">
             <i class="bi bi-arrow-clockwise text-sm sm:text-base" id="topbar-refresh-icon"></i>
@@ -4448,6 +4453,14 @@
           <select id="add-panel-type" onchange="togglePanelAuthFields('add')" class="w-full px-3.5 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm focus:border-[#06b6d4] focus:outline-none">
             <option value="3x-ui">3X-UI</option>
             <option value="vpn-ui">VPN-UI</option>
+            <option value="marzban">Marzban</option>
+            <option value="pasarguard">PasarGuard</option>
+            <option value="remnawave">Remnawave</option>
+            <option value="hiddify">Hiddify Manager</option>
+            <option value="s-ui">S-UI</option>
+            <option value="rebecca">Rebecca</option>
+            <option value="nx-panel">NX-Panel</option>
+            <option value="guard">Guard</option>
           </select>
         </div>
         <div>
@@ -4497,6 +4510,14 @@
           <select id="edit-panel-type" onchange="togglePanelAuthFields('edit')" class="w-full px-3.5 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm focus:border-[#06b6d4] focus:outline-none">
             <option value="3x-ui">3X-UI</option>
             <option value="vpn-ui">VPN-UI</option>
+            <option value="marzban">Marzban</option>
+            <option value="pasarguard">PasarGuard</option>
+            <option value="remnawave">Remnawave</option>
+            <option value="hiddify">Hiddify Manager</option>
+            <option value="s-ui">S-UI</option>
+            <option value="rebecca">Rebecca</option>
+            <option value="nx-panel">NX-Panel</option>
+            <option value="guard">Guard</option>
           </select>
         </div>
         <div>

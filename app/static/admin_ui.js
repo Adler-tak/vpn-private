@@ -463,6 +463,24 @@
     _labelTimer = setTimeout(function () { syncTableDataLabels(document); }, 60);
   }
 
+  function applyAdminTheme(theme) {
+    var t = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem('admin_theme', t); } catch (e) {}
+    var icon = document.getElementById('theme-toggle-icon');
+    if (icon) {
+      icon.className = t === 'light' ? 'bi bi-moon-stars text-sm sm:text-base' : 'bi bi-sun text-sm sm:text-base';
+    }
+  }
+  window.applyAdminTheme = applyAdminTheme;
+  window.toggleAdminTheme = function () {
+    var cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    applyAdminTheme(cur === 'light' ? 'dark' : 'light');
+  };
+  try {
+    applyAdminTheme(localStorage.getItem('admin_theme') || 'dark');
+  } catch (e) {}
+
   function initAllUi() {
     document.querySelectorAll('[data-subtab-group]').forEach(initSubTabGroup);
     if (typeof VIEW_TABS !== 'undefined') {
