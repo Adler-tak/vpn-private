@@ -342,7 +342,12 @@ def _inline_admin_ui(admin_html: Path) -> str:
         f"<script>window.ADMIN_I18N_EN = {dictionary};</script>\n"
         f"<script>\n{script}</script>\n"
     )
-    return html.replace("<!--ADMIN_UI-->", bundle, 1)
+    html = html.replace("<!--ADMIN_UI-->", bundle, 1)
+    admin_js = static_dir / "admin.js"
+    if admin_js.exists() and "<!--ADMIN_JS-->" in html:
+        admin_js_text = admin_js.read_text(encoding="utf-8").replace("</script>", "<\\/script>")
+        html = html.replace("<!--ADMIN_JS-->", f"<script>\n{admin_js_text}\n</script>", 1)
+    return html
 
 
 def create_app() -> FastAPI:
