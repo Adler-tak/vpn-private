@@ -283,7 +283,8 @@ async def handle_topup_method_selected(
             f"🏦 بانک: <b>{html.escape(card_bank_name)}</b>\n"
             f"🔢 شماره کارت (جهت کپی لمس نمایید):\n<code>{card_number}</code>\n"
             f"👤 به نام: <b>{html.escape(card_holder)}</b>\n"
-            f"💰 مبلغ قابل انتقال: <b>{amount_toman:,} تومان</b>\n"
+            f"💰 مبلغ دقیق واریزی: <b><code>{amount_toman:,}</code> تومان</b>\n"
+            f"⚠️ <b>لطفاً دقیقاً همین مبلغ را بدون کم و زیاد واریز کنید تا سفارش شما به‌صورت آنی و خودکار تایید شود.</b>\n"
             f"🔖 شناسه پیگیری سیستم: <code>{payment.tracking_code}</code>\n\n"
             f"📸 لطفاً پس از واریز، <b>تصویر فیش واریزی</b> خود را در همین بخش ارسال نمایید:"
         )

@@ -25,6 +25,8 @@ _CONTROL_CHARS_RE = re.compile(r"[\u200c\u200d\u200e\u200f\ufeff]")
 _OTP_KEYWORDS = (
     "رمز پویا",
     "رمز دوم",
+    "رمز",
+    "پویا",
     "کد تایید",
     "کد تأیید",
     "کد ورود",
@@ -37,9 +39,12 @@ _NON_DEPOSIT_KEYWORDS = (
     "کسر از حساب",
     "کسر شد",
     "مبلغ کسر",
+    "کسر",
     "خرید از",
+    "خرید",
     "پرداخت قبض",
     "انتقال از حساب",
+    "انتقال از",
     "بدهکار",
     "مانده ناکافی",
     "ناموفق",
@@ -52,10 +57,10 @@ _BANK_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("بانک ملت", ("ملت", "mellat")),
     ("بانک ملی", ("ملی", "melli", "bmi")),
     ("بانک سامان", ("سامان", "saman")),
-    ("بانک پاسارگاد", ("پاسارگاد", "pasargad")),
+    ("بانک پاسارگاد", ("پاسارگاد", "pasargad", "bpi")),
     ("بانک سپه", ("سپه", "sepah")),
     ("بانک تجارت", ("تجارت", "tejarat")),
-    ("بانک صادرات", ("صادرات", "saderat")),
+    ("بانک صادرات", ("صادرات", "saderat", "bsi")),
     ("بانک کشاورزی", ("کشاورزی", "keshavarzi", "bki")),
     ("بانک مسکن", ("مسکن", "maskan")),
     ("بانک رفاه", ("رفاه", "refah")),
@@ -63,15 +68,15 @@ _BANK_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("بانک آینده", ("آینده", "ayandeh")),
     ("بانک پارسیان", ("پارسیان", "parsian")),
     ("بانک رسالت", ("رسالت", "resalat")),
-    ("بانک مهر ایران", ("مهر ایران", "qmb", "mehr")),
-    ("بانک اقتصاد نوین", ("اقتصاد نوین", "enbank")),
+    ("بانک مهر ایران", ("مهر ایران", "مهرایران", "qmb", "mehr")),
+    ("بانک اقتصاد نوین", ("اقتصاد نوین", "اقتصادنوین", "enbank")),
     ("بانک سینا", ("سینا", "sina")),
-    ("بانک دی", ("بانک دی", "day")),
-    ("پست بانک", ("پست بانک", "postbank")),
+    ("بانک دی", ("بانک دی", "daybank", "day")),
+    ("پست بانک", ("پست بانک", "پستبانک", "postbank")),
     ("بانک کارآفرین", ("کارآفرین", "karafarin")),
     ("بانک گردشگری", ("گردشگری", "tourism")),
     ("بانک سرمایه", ("سرمایه", "sarmayeh")),
-    ("بانک ایران‌زمین", ("ایران زمین", "ایران‌زمین", "izbank")),
+    ("بانک ایران‌زمین", ("ایران زمین", "ایرانزمین", "ایران‌زمین", "izbank")),
     ("بانک خاورمیانه", ("خاورمیانه", "middleeast")),
 )
 
@@ -188,11 +193,17 @@ def parse_bank_deposit_sms(text: str, sender: str = "") -> ParsedBankSMS:
 
     bank_name = detect_bank_name(sender, norm)
 
-    # Filter out balance-only lines when scanning
-    non_balance_lines = [
-        line for line in norm.splitlines()
-        if not re.search(r"^\s*(?:مانده|موجودی)\b", line)
-    ]
+    # Strip balance segments (even inline) and filter out balance-only lines
+    _balance_seg_re = re.compile(
+        r"(?:مانده|موجودی)\s*(?:حساب|فعلی|جدید|کل)?\s*[:\-]?\s*[0-9,]+\s*(?:ریال|تومان|تومن)?"
+    )
+    non_balance_lines = []
+    for line in norm.splitlines():
+        if re.search(r"^\s*(?:مانده|موجودی)\b", line):
+            continue
+        cleaned_line = _balance_seg_re.sub("", line).strip()
+        if cleaned_line:
+            non_balance_lines.append(cleaned_line)
     scan_text = "\n".join(non_balance_lines).strip()
     if not scan_text:
         return ParsedBankSMS(is_deposit=False, bank_name=bank_name, reject_reason="no_deposit_pattern")

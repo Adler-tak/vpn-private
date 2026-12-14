@@ -99,6 +99,66 @@ def test_reject_withdrawals_otp_and_balance_only():
     assert bal.is_deposit is False
     assert bal.reject_reason == "no_deposit_pattern"
 
+    # Standalone keywords: رمز, پویا, کسر, خرید, انتقال از
+    for kw_sms, expected_reason in [
+        ("رمز: 445566 مبلغ: 500,000 ریال", "otp_or_security_sms"),
+        ("پویا 998877 مبلغ 100,000 تومان", "otp_or_security_sms"),
+        ("کسر 250,000 ریال از حساب", "withdrawal_or_non_deposit"),
+        ("خرید اینترنتی 300,000 ریال", "withdrawal_or_non_deposit"),
+        ("انتقال از کارت 500,000 ریال", "withdrawal_or_non_deposit"),
+    ]:
+        res = parse_bank_deposit_sms(kw_sms)
+        assert res.is_deposit is False
+        assert res.reject_reason == expected_reason
+
+
+@pytest.mark.parametrize(
+    "sender,text,expected_bank",
+    [
+        ("BankMellat", "واریز: 100,000 ریال", "بانک ملت"),
+        ("BMI", "واریز: 100,000 ریال", "بانک ملی"),
+        ("SamanBank", "واریز: 100,000 ریال", "بانک سامان"),
+        ("BluBank", "۱۰۰,۰۰۰ تومان به حسابت نشست", "بلوبانک"),
+        ("Pasargad", "واریز: 100,000 ریال", "بانک پاسارگاد"),
+        ("Sepah", "واریز: 100,000 ریال", "بانک سپه"),
+        ("Saderat", "واریز: 100,000 ریال", "بانک صادرات"),
+        ("Tejarat", "واریز: 100,000 ریال", "بانک تجارت"),
+        ("BKI", "واریز: 100,000 ریال", "بانک کشاورزی"),
+        ("Refah", "واریز: 100,000 ریال", "بانک رفاه"),
+        ("Parsian", "واریز: 100,000 ریال", "بانک پارسیان"),
+        ("Ayandeh", "واریز: 100,000 ریال", "بانک آینده"),
+        ("Shahr", "واریز: 100,000 ریال", "بانک شهر"),
+        ("Maskan", "واریز: 100,000 ریال", "بانک مسکن"),
+        ("Resalat", "واریز: 100,000 ریال", "بانک رسالت"),
+        ("DayBank", "واریز: 100,000 ریال", "بانک دی"),
+        ("Sina", "واریز: 100,000 ریال", "بانک سینا"),
+        ("ENBank", "واریز: 100,000 ریال", "بانک اقتصاد نوین"),
+        ("PostBank", "واریز: 100,000 ریال", "پست بانک"),
+        ("WePod", "100,000 تومان به حسابت نشست", "ویپاد"),
+        ("Karafarin", "واریز: 100,000 ریال", "بانک کارآفرین"),
+        ("Tourism", "واریز: 100,000 ریال", "بانک گردشگری"),
+        ("", "پست‌بانک\nواریز: 100,000 ریال", "پست بانک"),
+        ("", "بانک اقتصاد نوین\nواریز: 100,000 ریال", "بانک اقتصاد نوین"),
+        ("", "بانک دی\nواریز: 100,000 ریال", "بانک دی"),
+    ],
+)
+def test_detect_22_plus_iranian_banks(sender: str, text: str, expected_bank: str):
+    res = parse_bank_deposit_sms(text, sender=sender)
+    assert res.is_deposit is True
+    assert res.bank_name == expected_bank
+
+
+def test_inline_balance_disambiguation():
+    # Single-line SMS with both deposit and مانده/موجودی must pick deposit, never balance
+    r1 = parse_bank_deposit_sms("بانک ملت مانده: 9,000,000 ریال واریز: 250,000 ریال")
+    assert r1.is_deposit is True
+    assert r1.amount_irr == 250_000
+    assert r1.amount_toman == 25_000
+
+    r2 = parse_bank_deposit_sms("بانک سامان موجودی حساب: 15,000,000 ریال | +350,000 ریال")
+    assert r2.is_deposit is True
+    assert r2.amount_irr == 350_000
+
 
 def test_security_helpers():
     assert verify_bank_sms_secret("my-secret", "my-secret") is True
@@ -267,6 +327,22 @@ async def test_bank_sms_webhook_matches_wallet_topup_and_idempotent(webhook_env)
             assert r_dup.status_code == 200
             assert r_dup.json()["duplicate"] is True
             assert mock_notify.await_count == 1
+
+            # android_income_sms_gateway_webhook payload format (from, text, sentStamp, receivedStamp, sim)
+            r_android = await client.post(
+                "/api/v1/payments/bank-sms/webhook",
+                headers={"X-Bank-SMS-Secret": "top-secret-123"},
+                json={
+                    "from": "BluBank",
+                    "text": "۸۸۸,۰۰۰ تومان به حسابت نشست",
+                    "sentStamp": 1734134400000,
+                    "receivedStamp": 1734134405000,
+                    "sim": "sim1",
+                },
+            )
+            assert r_android.status_code == 200
+            assert r_android.json()["ok"] is True
+            assert r_android.json()["matched"] is False
 
     async with session_factory() as s:
         p = await s.get(Payment, pay_id)

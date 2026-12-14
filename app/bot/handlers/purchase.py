@@ -530,7 +530,8 @@ async def handle_payment_selection(
             f"🏦 بانک: <b>{html.escape(card_bank_name)}</b>\n"
             f"🔢 شماره کارت (جهت کپی لمس نمایید):\n<code>{card_number}</code>\n"
             f"👤 به نام: <b>{html.escape(card_holder)}</b>\n"
-            f"💰 مبلغ دقیق: <b>{payment.amount_toman:,} تومان</b>\n"
+            f"💰 مبلغ دقیق واریزی: <b><code>{payment.amount_toman:,}</code> تومان</b>\n"
+            f"⚠️ <b>لطفاً دقیقاً همین مبلغ را بدون کم و زیاد واریز کنید تا سفارش شما به‌صورت آنی و خودکار تایید شود.</b>\n"
             f"🔖 شناسه پیگیری سیستم: <code>{payment.tracking_code}</code>\n\n"
             f"{card_guide}"
         )
