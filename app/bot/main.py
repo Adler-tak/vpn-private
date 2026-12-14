@@ -233,7 +233,7 @@ async def run_bot():
         watcher_task = asyncio.create_task(_watch_bot_token())
 
         try:
-            from aiogram.types import BotCommand
+            from aiogram.types import BotCommand, MenuButtonCommands
             await bot.set_my_commands([
                 BotCommand(command="start", description="🏠 شروع مجدد و منوی اصلی"),
                 BotCommand(command="buy", description="🛒 خرید سرویس جدید"),
@@ -241,6 +241,7 @@ async def run_bot():
                 BotCommand(command="wallet", description="💳 کیف پول و شارژ حساب"),
                 BotCommand(command="support", description="💬 پشتیبانی"),
             ])
+            await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
         except Exception as cmd_err:
             logger.warning(f"Failed to register Telegram bot commands: {cmd_err}")
 
