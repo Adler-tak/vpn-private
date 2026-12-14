@@ -4471,8 +4471,8 @@
           <label class="block text-xs text-[#a1a1aa] mb-1.5">آدرس پنل (URL)</label>
           <input type="url" id="add-panel-url" dir="ltr" placeholder="https://panel.domain.com:2053" class="w-full px-3.5 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm font-mono focus:border-[#06b6d4] focus:outline-none">
         </div>
-        <div id="add-panel-token-wrap" class="hidden">
-          <label class="block text-xs text-[#a1a1aa] mb-1.5">API Token (اختیاری برای VPN-UI)</label>
+        <div id="add-panel-token-wrap">
+          <label class="block text-xs text-[#a1a1aa] mb-1.5">کلید API Token (توصیه‌شده برای 3X-UI / پنل‌های 2FA — بدون نیاز به رمز عبور)</label>
           <input type="text" id="add-panel-api-token" dir="ltr" class="w-full px-3.5 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm font-mono focus:border-[#06b6d4] focus:outline-none">
         </div>
         <div id="add-panel-creds-wrap" class="grid grid-cols-2 gap-3">
@@ -4528,8 +4528,8 @@
           <label class="block text-xs text-[#a1a1aa] mb-1.5">آدرس پنل (URL)</label>
           <input type="url" id="edit-panel-url" dir="ltr" class="w-full px-3.5 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm font-mono focus:border-[#06b6d4] focus:outline-none">
         </div>
-        <div id="edit-panel-token-wrap" class="hidden">
-          <label class="block text-xs text-[#a1a1aa] mb-1.5">API Token (اختیاری برای VPN-UI)</label>
+        <div id="edit-panel-token-wrap">
+          <label class="block text-xs text-[#a1a1aa] mb-1.5">کلید API Token (توصیه‌شده برای 3X-UI / پنل‌های 2FA — بدون نیاز به رمز عبور)</label>
           <input type="text" id="edit-panel-api-token" dir="ltr" class="w-full px-3.5 py-2.5 bg-[#09090b] border border-[#27272a] rounded-xl text-[#fafafa] text-sm font-mono focus:border-[#06b6d4] focus:outline-none">
         </div>
         <div id="edit-panel-creds-wrap" class="grid grid-cols-2 gap-3">
@@ -7445,8 +7445,7 @@
       const typeSelect = document.getElementById(`${mode}-panel-type`);
       const tokenWrap = document.getElementById(`${mode}-panel-token-wrap`);
       const credsWrap = document.getElementById(`${mode}-panel-creds-wrap`);
-      const isVpnUi = ((typeSelect && typeSelect.value) || '3x-ui').toLowerCase() === 'vpn-ui';
-      if (tokenWrap) tokenWrap.classList.toggle('hidden', !isVpnUi);
+      if (tokenWrap) tokenWrap.classList.remove('hidden');
       if (credsWrap) credsWrap.classList.remove('hidden');
     }
 
