@@ -213,19 +213,6 @@ async def handle_start(
     welcome_text = re.sub(r"https://t\.me/(?:VPNPrivateSell_Bot|VPNPrivateBot)", f"https://t.me/{bot_user}", welcome_text)
     welcome_text = re.sub(r"@(VPNPrivateSell_Bot|VPNPrivateBot)", f"@{bot_user}", welcome_text)
 
-    # Ensure user has the WebApp menu button configured
-    if bot:
-        webapp_url = get_effective_webapp_url()
-        if webapp_url.startswith("https://"):
-            try:
-                from aiogram.types import MenuButtonWebApp, WebAppInfo
-                await bot.set_chat_menu_button(
-                    chat_id=message.chat.id,
-                    menu_button=MenuButtonWebApp(text="App", web_app=WebAppInfo(url=webapp_url)),
-                )
-            except Exception as e:
-                logger.debug(f"Could not set chat menu button in handle_start: {e}")
-
     await message.answer(
         welcome_text,
         reply_markup=kb,
@@ -252,22 +239,13 @@ async def handle_start(
 async def handle_webapp_command(message: Message, db_user: User, bot: Bot = None):
     """Send direct Telegram WebApp launching button and ensure chat menu button is active."""
     from app.bot.keyboards.default import get_effective_webapp_url
-    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo, MenuButtonWebApp
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 
     webapp_url = get_effective_webapp_url()
     if not webapp_url.startswith("https://") and not ("localhost" in webapp_url or "127.0.0.1" in webapp_url):
         return await message.answer(
             "⚠️ آدرس مینی‌اپ هنوز با پروتکل امن HTTPS در سیستم تنظیم نشده است.\nلطفاً با مدیر سیستم تماس بگیرید."
         )
-
-    if bot and webapp_url.startswith("https://"):
-        try:
-            await bot.set_chat_menu_button(
-                chat_id=message.chat.id,
-                menu_button=MenuButtonWebApp(text="App", web_app=WebAppInfo(url=webapp_url)),
-            )
-        except Exception as e:
-            logger.debug(f"Could not update chat menu button: {e}")
 
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="App", web_app=WebAppInfo(url=webapp_url))
@@ -355,16 +333,13 @@ async def handle_check_channel_membership(callback: CallbackQuery, db_user: User
         welcome_text = re.sub(r"@(VPNPrivateSell_Bot|VPNPrivateBot)", f"@{bot_user}", welcome_text)
 
         if bot:
-            webapp_url = get_effective_webapp_url()
-            if webapp_url.startswith("https://"):
-                try:
-                    from aiogram.types import MenuButtonWebApp, WebAppInfo
-                    await bot.set_chat_menu_button(
-                        chat_id=callback.from_user.id,
-                        menu_button=MenuButtonWebApp(text="App", web_app=WebAppInfo(url=webapp_url)),
-                    )
-                except Exception:
-                    pass
+            try:
+                await bot.set_chat_menu_button(
+                    chat_id=callback.from_user.id,
+                    menu_button=MenuButtonCommands(),
+                )
+            except Exception:
+                pass
 
         try:
             raw_full_name = f"{db_user.first_name or ''} {db_user.last_name or ''}".strip() or "کاربر بدون نام"
