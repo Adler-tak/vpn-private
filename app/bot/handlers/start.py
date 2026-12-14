@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from aiogram import Router, F, Bot
 from aiogram.filters import CommandStart, CommandObject, Command, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile, ReplyKeyboardRemove
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile, ReplyKeyboardRemove, MenuButtonCommands
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models.user import User
@@ -39,6 +39,16 @@ async def handle_start(
     """Handle /start with optional referral code or voucher redemption deep-link."""
     if state:
         await state.clear()
+
+    try:
+        effective_bot_mb = bot or message.bot
+        if effective_bot_mb:
+            await effective_bot_mb.set_chat_menu_button(
+                chat_id=message.chat.id,
+                menu_button=MenuButtonCommands(),
+            )
+    except Exception:
+        pass
 
     # Record Audit Log and notify admins if new user or bot start
     try:
