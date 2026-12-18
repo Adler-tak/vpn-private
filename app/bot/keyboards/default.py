@@ -10,8 +10,22 @@ from app.bot.locales.fa import MAIN_MENU_BTNS
 from app.core.config import settings
 
 
+def is_miniapp_enabled() -> bool:
+    """Return True only when Telegram Mini App is explicitly enabled."""
+    try:
+        from app.services.settings_service import SettingsService
+        raw = SettingsService.get_value("MINIAPP_ENABLED", "")
+        if raw != "":
+            return str(raw).strip().lower() in ("true", "1", "yes", "on")
+    except Exception:
+        pass
+    return bool(getattr(settings, "MINIAPP_ENABLED", False))
+
+
 def get_effective_webapp_url() -> str:
     """Retrieve effective Mini App HTTPS URL from dynamic settings, env, or fallback."""
+    if not is_miniapp_enabled():
+        return ""
     try:
         from app.services.settings_service import SettingsService
         url = SettingsService.get_value("WEBAPP_URL", "") or getattr(settings, "WEBAPP_URL", "") or ""

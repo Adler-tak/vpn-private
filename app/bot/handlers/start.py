@@ -238,8 +238,13 @@ async def handle_start(
 )
 async def handle_webapp_command(message: Message, db_user: User, bot: Bot = None):
     """Send direct Telegram WebApp launching button and ensure chat menu button is active."""
-    from app.bot.keyboards.default import get_effective_webapp_url
+    from app.bot.keyboards.default import get_effective_webapp_url, is_miniapp_enabled
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
+
+    if not is_miniapp_enabled():
+        return await message.answer(
+            "مینی‌اپ در حال حاضر غیرفعال است. لطفاً از منوی ربات استفاده کنید."
+        )
 
     webapp_url = get_effective_webapp_url()
     if not webapp_url.startswith("https://") and not ("localhost" in webapp_url or "127.0.0.1" in webapp_url):

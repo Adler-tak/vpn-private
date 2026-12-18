@@ -176,6 +176,7 @@ class Settings(BaseSettings):
     ENCRYPTION_KEY: str = "dGVzdC1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcw==" # Fernet base64 key
     API_V1_STR: str = "/api/v1"
     SERVER_HOST: str = "http://localhost:8000"
+    MINIAPP_ENABLED: bool = False
     WEBAPP_URL: Optional[str] = None
     WEB_BASE_PATH: str = ""
     TRUSTED_PROXY_IPS: str = "127.0.0.1/32,::1/128"

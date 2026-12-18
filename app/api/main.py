@@ -380,8 +380,16 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):
-        response = await call_next(request)
         path = request.url.path or ""
+        if (
+            path in ("/app", "/webapp", "/mini-app", "/static/webapp.html")
+            or path.startswith(f"{settings.API_V1_STR}/webapp")
+        ):
+            from app.bot.keyboards.default import is_miniapp_enabled
+            if not is_miniapp_enabled():
+                return JSONResponse(status_code=404, content={"detail": "Mini App is disabled"})
+
+        response = await call_next(request)
 
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
